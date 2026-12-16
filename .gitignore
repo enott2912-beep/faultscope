@@ -4,6 +4,7 @@
 /coverage.html
 *.test
 /testdata
+PLAN.md
 
 .idea/
 .vscode/

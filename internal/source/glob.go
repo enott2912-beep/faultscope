@@ -32,7 +32,7 @@ func ExpandGlob(pattern string) ([]Source, error) {
 	var files []string
 	for _, p := range matchedPaths {
 		info, statErr := os.Stat(p)
-		if statErr != nil || info.IsDir() {
+		if statErr != nil || info.IsDir() || !isSupportedLocalFile(p) {
 			continue
 		}
 		files = append(files, p)

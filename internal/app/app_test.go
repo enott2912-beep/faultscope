@@ -18,12 +18,16 @@ func TestRun(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	logA := filepath.Join(tmpDir, "access-1.log")
-	logB := filepath.Join(tmpDir, "access-2.log")
+	logB := filepath.Join(tmpDir, "access-2.txt")
+	badExt := filepath.Join(tmpDir, "access.csv")
 	if err := os.WriteFile(logA, []byte("log line 1\n"), 0o644); err != nil {
 		t.Fatalf("write logA: %v", err)
 	}
 	if err := os.WriteFile(logB, []byte("log line 2\n"), 0o644); err != nil {
 		t.Fatalf("write logB: %v", err)
+	}
+	if err := os.WriteFile(badExt, []byte("a,b\n"), 0o644); err != nil {
+		t.Fatalf("write badExt: %v", err)
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,8 +40,12 @@ func TestRun(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
 	tests := []struct {
 		name           string
+		ctx            context.Context
 		args           []string
 		wantCode       int
 		wantStdoutPart string
@@ -63,10 +71,9 @@ func TestRun(t *testing.T) {
 			checkNoOutput: filepath.Join(tmpDir, "out-local.json"),
 		},
 		{
-			name: "valid glob pattern with short flags succeeds",
+			name: "valid glob pattern with default markdown format succeeds",
 			args: []string{
-				"-p", filepath.Join(tmpDir, "*.log"),
-				"-f", "markdown",
+				"-p", filepath.Join(tmpDir, "*"),
 				"-o", filepath.Join(tmpDir, "out-glob.md"),
 			},
 			wantCode:      app.ExitOK,
@@ -98,33 +105,54 @@ func TestRun(t *testing.T) {
 			wantStderrPart: "invalid configuration",
 		},
 		{
-			name: "missing local source file exits 1",
+			name: "unsupported input file extension exits 2",
+			args: []string{
+				"-p", badExt,
+				"-f", "json",
+				"-o", filepath.Join(tmpDir, "out-badext.json"),
+			},
+			wantCode:       app.ExitUsageError,
+			wantStderrPart: "failed to read source",
+		},
+		{
+			name: "missing local source file exits 2",
 			args: []string{
 				"-p", filepath.Join(tmpDir, "does-not-exist.log"),
 				"-f", "json",
 				"-o", filepath.Join(tmpDir, "out-missing.json"),
 			},
-			wantCode:       app.ExitRuntimeError,
+			wantCode:       app.ExitUsageError,
 			wantStderrPart: "failed to read source",
 		},
 		{
-			name: "unmatched glob exits 1",
+			name: "unmatched glob exits 2",
 			args: []string{
 				"-p", filepath.Join(tmpDir, "*.none"),
 				"-f", "json",
 				"-o", filepath.Join(tmpDir, "out-noglob.json"),
 			},
-			wantCode:       app.ExitRuntimeError,
+			wantCode:       app.ExitUsageError,
 			wantStderrPart: "failed to resolve log source",
 		},
 		{
-			name: "HTTP 404 source exits 1",
+			name: "HTTP 404 source exits 2",
 			args: []string{
 				"-p", srv.URL + "/404.log",
 				"-f", "json",
 				"-o", filepath.Join(tmpDir, "out-404.json"),
 			},
-			wantCode:       app.ExitRuntimeError,
+			wantCode:       app.ExitUsageError,
+			wantStderrPart: "failed to read source",
+		},
+		{
+			name: "canceled context exits 1",
+			ctx:  canceledCtx,
+			args: []string{
+				"-p", logA,
+				"-f", "json",
+				"-o", filepath.Join(tmpDir, "out-canceled.json"),
+			},
+			wantCode:       app.ExitInternalError,
 			wantStderrPart: "failed to read source",
 		},
 	}
@@ -133,8 +161,13 @@ func TestRun(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
+			runCtx := tc.ctx
+			if runCtx == nil {
+				runCtx = context.Background()
+			}
+
 			var stdout, stderr bytes.Buffer
-			gotCode := app.Run(context.Background(), tc.args, &stdout, &stderr)
+			gotCode := app.Run(runCtx, tc.args, &stdout, &stderr)
 			if gotCode != tc.wantCode {
 				t.Fatalf("Run() code = %d, want %d (stderr: %s)", gotCode, tc.wantCode, stderr.String())
 			}
@@ -147,7 +180,7 @@ func TestRun(t *testing.T) {
 			}
 			if tc.checkNoOutput != "" {
 				if _, err := os.Stat(tc.checkNoOutput); !os.IsNotExist(err) {
-					t.Fatalf("expected report file %q not to be created on Day 1, stat err = %v", tc.checkNoOutput, err)
+					t.Fatalf("expected report file %q not to be created yet, stat err = %v", tc.checkNoOutput, err)
 				}
 			}
 		})

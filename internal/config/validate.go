@@ -60,7 +60,7 @@ func hasMatchingExtension(outputPath, format string) bool {
 	case FormatJSON:
 		return ext == ".json"
 	case FormatMarkdown:
-		return ext == ".md" || ext == ".markdown"
+		return ext == ".md"
 	default:
 		return false
 	}

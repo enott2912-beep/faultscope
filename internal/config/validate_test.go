@@ -52,13 +52,22 @@ func TestValidate(t *testing.T) {
 			wantErr: nil,
 		},
 		{
-			name: "valid configuration (markdown .markdown case-insensitive ext)",
+			name: "valid configuration (markdown case-insensitive .MD ext)",
 			cfg: config.Config{
 				Path:   "https://example.com/access.log",
 				Format: config.FormatMarkdown,
-				Output: filepath.Join(tmpDir, "report.MARKDOWN"),
+				Output: filepath.Join(tmpDir, "report.MD"),
 			},
 			wantErr: nil,
+		},
+		{
+			name: "mismatched extension (.markdown rejected when strictly .md required)",
+			cfg: config.Config{
+				Path:   "./logs/access.log",
+				Format: config.FormatMarkdown,
+				Output: filepath.Join(tmpDir, "report.markdown"),
+			},
+			wantErr: config.ErrExtensionMismatch,
 		},
 		{
 			name: "missing --path",
@@ -299,6 +308,18 @@ func TestParseArgs(t *testing.T) {
 			wantCfg: config.Config{
 				Path:   "./logs/access.log",
 				Format: "markdown",
+				Output: "report.md",
+			},
+		},
+		{
+			name: "omitted format uses default markdown",
+			args: []string{
+				"-p", "./logs/access.log",
+				"-o", "report.md",
+			},
+			wantCfg: config.Config{
+				Path:   "./logs/access.log",
+				Format: config.DefaultFormat,
 				Output: "report.md",
 			},
 		},

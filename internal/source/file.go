@@ -40,5 +40,10 @@ func (s *FileSource) Open(ctx context.Context) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("%w: %s", ErrIsDirectory, s.path)
 	}
 
+	if !isSupportedLocalFile(s.path) {
+		_ = f.Close()
+		return nil, fmt.Errorf("%w: %s", ErrUnsupportedFileExtension, s.path)
+	}
+
 	return f, nil
 }

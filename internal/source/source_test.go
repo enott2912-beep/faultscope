@@ -1,6 +1,7 @@
 package source_test
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -8,17 +9,23 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/enott2912-beep/faultscope/internal/source"
 )
 
 func readAsConsumer(r io.Reader) (string, error) {
-	data, err := io.ReadAll(r)
-	if err != nil {
+	scanner := bufio.NewScanner(r)
+	var b strings.Builder
+	for scanner.Scan() {
+		b.WriteString(scanner.Text())
+		b.WriteByte('\n')
+	}
+	if err := scanner.Err(); err != nil {
 		return "", err
 	}
-	return string(data), nil
+	return b.String(), nil
 }
 
 func TestFileSource(t *testing.T) {
@@ -26,12 +33,20 @@ func TestFileSource(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	logPath := filepath.Join(tmpDir, "access.log")
+	txtPath := filepath.Join(tmpDir, "access.txt")
+	csvPath := filepath.Join(tmpDir, "access.csv")
 	wantContent := "127.0.0.1 - - [01/Mar/2025:10:00:00 +0000] \"GET /health HTTP/1.1\" 200 12\n"
 	if err := os.WriteFile(logPath, []byte(wantContent), 0o644); err != nil {
-		t.Fatalf("write fixture: %v", err)
+		t.Fatalf("write log fixture: %v", err)
+	}
+	if err := os.WriteFile(txtPath, []byte(wantContent), 0o644); err != nil {
+		t.Fatalf("write txt fixture: %v", err)
+	}
+	if err := os.WriteFile(csvPath, []byte("a,b\n"), 0o644); err != nil {
+		t.Fatalf("write csv fixture: %v", err)
 	}
 
-	t.Run("reads regular file through io.Reader", func(t *testing.T) {
+	t.Run("reads regular .log file through io.Reader", func(t *testing.T) {
 		t.Parallel()
 
 		src := source.NewFileSource(logPath)
@@ -47,6 +62,39 @@ func TestFileSource(t *testing.T) {
 		}
 		if got != wantContent {
 			t.Fatalf("content = %q, want %q", got, wantContent)
+		}
+	})
+
+	t.Run("reads regular .txt file through io.Reader", func(t *testing.T) {
+		t.Parallel()
+
+		src := source.NewFileSource(txtPath)
+		rc, err := src.Open(context.Background())
+		if err != nil {
+			t.Fatalf("Open() unexpected error: %v", err)
+		}
+		defer rc.Close()
+
+		got, err := readAsConsumer(rc)
+		if err != nil {
+			t.Fatalf("read stream: %v", err)
+		}
+		if got != wantContent {
+			t.Fatalf("content = %q, want %q", got, wantContent)
+		}
+	})
+
+	t.Run("unsupported file extension returns ErrUnsupportedFileExtension", func(t *testing.T) {
+		t.Parallel()
+
+		src := source.NewFileSource(csvPath)
+		rc, err := src.Open(context.Background())
+		if err == nil {
+			_ = rc.Close()
+			t.Fatal("Open() expected error for unsupported extension, got nil")
+		}
+		if !errors.Is(err, source.ErrUnsupportedFileExtension) {
+			t.Fatalf("Open() error = %v, want %v", err, source.ErrUnsupportedFileExtension)
 		}
 	})
 
@@ -110,9 +158,9 @@ func TestExpandGlob(t *testing.T) {
 	}
 
 	files := map[string]string{
-		filepath.Join(tmpDir, "b.log"):     "line-b\n",
+		filepath.Join(tmpDir, "b.txt"):     "line-b\n",
 		filepath.Join(tmpDir, "a.log"):     "line-a\n",
-		filepath.Join(tmpDir, "notes.txt"): "ignore\n",
+		filepath.Join(tmpDir, "notes.csv"): "ignore\n",
 		filepath.Join(nestedDir, "c.log"):  "line-c\n",
 	}
 	for p, body := range files {
@@ -121,25 +169,25 @@ func TestExpandGlob(t *testing.T) {
 		}
 	}
 
-	t.Run("standard glob matches regular files in sorted order and skips directories", func(t *testing.T) {
+	t.Run("wildcard glob matches supported .log and .txt files in sorted order and skips others", func(t *testing.T) {
 		t.Parallel()
 
-		sources, err := source.ExpandGlob(filepath.Join(tmpDir, "*.log"))
+		sources, err := source.ExpandGlob(filepath.Join(tmpDir, "*"))
 		if err != nil {
 			t.Fatalf("ExpandGlob() unexpected error: %v", err)
 		}
 		if len(sources) != 2 {
 			t.Fatalf("len(sources) = %d, want 2", len(sources))
 		}
-		if sources[0].Name() != filepath.Join(tmpDir, "a.log") || sources[1].Name() != filepath.Join(tmpDir, "b.log") {
+		if sources[0].Name() != filepath.Join(tmpDir, "a.log") || sources[1].Name() != filepath.Join(tmpDir, "b.txt") {
 			t.Fatalf("unexpected order: %q, %q", sources[0].Name(), sources[1].Name())
 		}
 	})
 
-	t.Run("recursive ** glob finds nested log files", func(t *testing.T) {
+	t.Run("recursive ** glob finds nested .log and .txt files", func(t *testing.T) {
 		t.Parallel()
 
-		sources, err := source.ExpandGlob(filepath.Join(tmpDir, "**", "*.log"))
+		sources, err := source.ExpandGlob(filepath.Join(tmpDir, "**", "*"))
 		if err != nil {
 			t.Fatalf("ExpandGlob() unexpected error: %v", err)
 		}

@@ -6,15 +6,17 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
+	"os"
 
 	"github.com/enott2912-beep/faultscope/internal/config"
 	"github.com/enott2912-beep/faultscope/internal/source"
 )
 
 const (
-	ExitOK           = 0
-	ExitRuntimeError = 1
-	ExitUsageError   = 2
+	ExitOK            = 0
+	ExitInternalError = 1
+	ExitUsageError    = 2
 )
 
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -42,17 +44,48 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	sources, err := source.Resolve(cfg.Path)
 	if err != nil {
 		fmt.Fprintf(stderr, "failed to resolve log source: %v\n", err)
-		return ExitRuntimeError
+		return classifySourceError(err)
 	}
 
 	for _, src := range sources {
 		if err := readSource(ctx, src); err != nil {
 			fmt.Fprintf(stderr, "failed to read source %q: %v\n", src.Name(), err)
-			return ExitRuntimeError
+			return classifySourceError(err)
 		}
 	}
 
 	return ExitOK
+}
+
+func classifySourceError(err error) int {
+	if errors.Is(err, context.Canceled) {
+		return ExitInternalError
+	}
+
+	expectedErrors := []error{
+		os.ErrNotExist,
+		os.ErrPermission,
+		source.ErrEmptySourcePath,
+		source.ErrUnsupportedScheme,
+		source.ErrInvalidURL,
+		source.ErrIsDirectory,
+		source.ErrUnsupportedFileExtension,
+		source.ErrInvalidGlobPattern,
+		source.ErrNoGlobMatches,
+		source.ErrUnexpectedHTTPStatus,
+	}
+	for _, target := range expectedErrors {
+		if errors.Is(err, target) {
+			return ExitUsageError
+		}
+	}
+
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return ExitUsageError
+	}
+
+	return ExitInternalError
 }
 
 func readSource(ctx context.Context, src source.Source) (err error) {
