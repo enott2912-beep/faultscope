@@ -3,6 +3,7 @@
 /coverage.out
 /coverage.html
 *.test
+/testdata
 
 .idea/
 .vscode/

@@ -1,0 +1,72 @@
+package config
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+)
+
+const (
+	FormatJSON     = "json"
+	FormatMarkdown = "markdown"
+	DateLayout     = "2006-01-02"
+)
+
+var ErrUnexpectedArgs = errors.New("unexpected positional arguments")
+
+type Config struct {
+	Path   string
+	Format string
+	Output string
+	From   string
+	To     string
+}
+
+func ParseArgs(args []string, usageOut io.Writer) (Config, error) {
+	var cfg Config
+
+	fs := flag.NewFlagSet("faultscope", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+
+	fs.StringVar(&cfg.Path, "path", "", "Log source: file path, glob pattern, or HTTP(S) URL (required)")
+	fs.StringVar(&cfg.Path, "p", "", "Shorthand for --path")
+
+	fs.StringVar(&cfg.Format, "format", "", "Output report format: json or markdown (required)")
+	fs.StringVar(&cfg.Format, "f", "", "Shorthand for --format")
+
+	fs.StringVar(&cfg.Output, "output", "", "Destination file path for the generated report (required)")
+	fs.StringVar(&cfg.Output, "o", "", "Shorthand for --output")
+
+	fs.StringVar(&cfg.From, "from", "", "Start date filter in YYYY-MM-DD format (optional)")
+	fs.StringVar(&cfg.To, "to", "", "End date filter in YYYY-MM-DD format (optional)")
+
+	fs.Usage = func() {
+		out := fs.Output()
+		fmt.Fprintln(out, "Usage: faultscope --path <source> --format <json|markdown> --output <file> [--from YYYY-MM-DD] [--to YYYY-MM-DD]")
+		fmt.Fprintln(out, "\nFlags:")
+		fmt.Fprintln(out, "  -p, --path string     Log source: local file, glob pattern, or HTTP(S) URL (required)")
+		fmt.Fprintln(out, "  -f, --format string   Report format: json or markdown (required)")
+		fmt.Fprintln(out, "  -o, --output string   Output report file path (required)")
+		fmt.Fprintln(out, "      --from string     Start date in YYYY-MM-DD format (optional)")
+		fmt.Fprintln(out, "      --to string       End date in YYYY-MM-DD format (optional)")
+		fmt.Fprintln(out, "  -h, --help            Show this help message")
+	}
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			if usageOut != nil {
+				fs.SetOutput(usageOut)
+				fs.Usage()
+			}
+			return Config{}, flag.ErrHelp
+		}
+		return Config{}, err
+	}
+
+	if fs.NArg() > 0 {
+		return Config{}, fmt.Errorf("%w: %v", ErrUnexpectedArgs, fs.Args())
+	}
+
+	return cfg, nil
+}
