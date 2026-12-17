@@ -186,3 +186,42 @@ func TestRun(t *testing.T) {
 		})
 	}
 }
+
+func TestRunWarnsAndContinuesOnMalformedRecords(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	logPath := filepath.Join(tmpDir, "access.log")
+	content := strings.Join([]string{
+		`93.180.71.3 - - [01/Mar/2025:08:05:32 +0000] "GET /api/v1/health HTTP/1.1" 200 42 "-" "curl/8.4.0"`,
+		"this line is malformed",
+		`217.168.17.5 - - [03/Mar/2025:11:20:45 +0000] "POST /api/v1/orders HTTP/1.1" 201 512 "-" "Mozilla/5.0"`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(logPath, []byte(content), 0o644); err != nil {
+		t.Fatalf("write log fixture: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := app.Run(context.Background(), []string{
+		"-p", logPath,
+		"-f", "json",
+		"-o", filepath.Join(tmpDir, "out.json"),
+	}, &stdout, &stderr)
+	if code != app.ExitOK {
+		t.Fatalf("Run() code = %d, want %d (stderr: %s)", code, app.ExitOK, stderr.String())
+	}
+
+	gotStderr := stderr.String()
+	if !strings.Contains(gotStderr, "warning:") {
+		t.Fatalf("stderr = %q, want warning", gotStderr)
+	}
+	if !strings.Contains(gotStderr, "line 2") {
+		t.Fatalf("stderr = %q, want malformed line number 2", gotStderr)
+	}
+	if !strings.Contains(gotStderr, "malformed log record") {
+		t.Fatalf("stderr = %q, want malformed record reason", gotStderr)
+	}
+	if strings.Contains(gotStderr, "line 1") || strings.Contains(gotStderr, "line 3") {
+		t.Fatalf("stderr = %q, must not warn for valid lines", gotStderr)
+	}
+}

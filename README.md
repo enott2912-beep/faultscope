@@ -8,7 +8,7 @@ The project aims to provide a CLI for analyzing NGINX access logs, an interactiv
 
 ## Planned Features
 
-- [ ] NGINX Combined Log Format parsing
+- [x] NGINX Combined Log Format parsing
 - [x] Local files, glob patterns, and HTTP sources
 - [ ] Date-based filtering
 - [ ] Request statistics and response size percentiles

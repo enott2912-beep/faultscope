@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/enott2912-beep/faultscope/internal/config"
+	"github.com/enott2912-beep/faultscope/internal/parser"
 	"github.com/enott2912-beep/faultscope/internal/source"
 )
 
@@ -48,7 +49,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	for _, src := range sources {
-		if err := readSource(ctx, src); err != nil {
+		if err := readSource(ctx, src, stderr); err != nil {
 			fmt.Fprintf(stderr, "failed to read source %q: %v\n", src.Name(), err)
 			return classifySourceError(err)
 		}
@@ -88,7 +89,7 @@ func classifySourceError(err error) int {
 	return ExitInternalError
 }
 
-func readSource(ctx context.Context, src source.Source) (err error) {
+func readSource(ctx context.Context, src source.Source, warningOut io.Writer) (err error) {
 	rc, err := src.Open(ctx)
 	if err != nil {
 		return err
@@ -100,10 +101,15 @@ func readSource(ctx context.Context, src source.Source) (err error) {
 		}
 	}()
 
-	return consumeStream(rc)
+	return consumeStream(rc, src.Name(), warningOut)
 }
 
-func consumeStream(r io.Reader) error {
-	_, err := io.Copy(io.Discard, r)
-	return err
+func consumeStream(r io.Reader, sourceName string, warningOut io.Writer) error {
+	if warningOut == nil {
+		warningOut = io.Discard
+	}
+
+	return parser.Parse(r, nil, func(line int, err error) {
+		fmt.Fprintf(warningOut, "warning: %s (line %d): %v\n", sourceName, line, err)
+	})
 }
