@@ -206,7 +206,7 @@ func TestValidate(t *testing.T) {
 			wantErr: config.ErrInvalidDate,
 		},
 		{
-			name: "from equals to (from >= to)",
+			name: "from equals to (single-day inclusive range)",
 			cfg: config.Config{
 				Path:   "./logs/access.log",
 				Format: config.FormatJSON,
@@ -214,10 +214,10 @@ func TestValidate(t *testing.T) {
 				From:   "2025-03-10",
 				To:     "2025-03-10",
 			},
-			wantErr: config.ErrInvalidDateRange,
+			wantErr: nil,
 		},
 		{
-			name: "from greater than to (from >= to)",
+			name: "from greater than to (from > to)",
 			cfg: config.Config{
 				Path:   "./logs/access.log",
 				Format: config.FormatJSON,

@@ -3,14 +3,19 @@ package app_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/enott2912-beep/faultscope/internal/app"
+	"github.com/enott2912-beep/faultscope/internal/config"
+	"github.com/enott2912-beep/faultscope/internal/filter"
+	"github.com/enott2912-beep/faultscope/internal/stats"
 )
 
 func TestRun(t *testing.T) {
@@ -69,6 +74,18 @@ func TestRun(t *testing.T) {
 			},
 			wantCode:      app.ExitOK,
 			checkNoOutput: filepath.Join(tmpDir, "out-local.json"),
+		},
+		{
+			name: "valid single-day range succeeds without creating report file yet",
+			args: []string{
+				"--path", logA,
+				"--format", "json",
+				"--output", filepath.Join(tmpDir, "out-single-day.json"),
+				"--from", "2025-03-03",
+				"--to", "2025-03-03",
+			},
+			wantCode:      app.ExitOK,
+			checkNoOutput: filepath.Join(tmpDir, "out-single-day.json"),
 		},
 		{
 			name: "valid glob pattern with default markdown format succeeds",
@@ -223,5 +240,264 @@ func TestRunWarnsAndContinuesOnMalformedRecords(t *testing.T) {
 	}
 	if strings.Contains(gotStderr, "line 1") || strings.Contains(gotStderr, "line 3") {
 		t.Fatalf("stderr = %q, must not warn for valid lines", gotStderr)
+	}
+}
+
+func TestAnalyzeGlobFilteringAndStats(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	logA := filepath.Join(tmpDir, "access-1.log")
+	logB := filepath.Join(tmpDir, "access-2.txt")
+
+	contentA := strings.Join([]string{
+		`93.180.71.3 - - [01/Mar/2025:08:05:32 +0000] "GET /api/health HTTP/1.1" 200 100 "-" "curl/8.4.0"`,
+		"malformed line",
+		`93.180.71.3 - - [02/Mar/2025:01:30:00 +0300] "GET /api/orders HTTP/1.1" 200 200 "-" "curl/8.4.0"`,
+	}, "\n") + "\n"
+	contentB := strings.Join([]string{
+		`217.168.17.5 - - [02/Mar/2025:12:00:00 +0000] "POST /api/orders HTTP/1.1" 201 300 "-" "Mozilla/5.0"`,
+		`80.91.33.133 - - [03/Mar/2025:00:00:00 +0000] "GET /api/items HTTP/1.1" 404 400 "-" "Mozilla/5.0"`,
+		`173.255.199.22 - - [03/Mar/2025:20:00:00 -0500] "GET /api/health HTTP/1.1" 500 500 "-" "Mozilla/5.0"`,
+	}, "\n") + "\n"
+
+	if err := os.WriteFile(logA, []byte(contentA), 0o644); err != nil {
+		t.Fatalf("write logA: %v", err)
+	}
+	if err := os.WriteFile(logB, []byte(contentB), 0o644); err != nil {
+		t.Fatalf("write logB: %v", err)
+	}
+
+	wantSources := []string{logA, logB}
+
+	tests := []struct {
+		name      string
+		from      string
+		to        string
+		wantStats stats.Stats
+	}{
+		{
+			name: "no date boundaries",
+			wantStats: stats.Stats{
+				TotalRequests: 5,
+				ResponseSize:  stats.ResponseSizeStats{Average: 300, Max: 500, P95: 500},
+				Resources: []stats.ResourceStat{
+					{Resource: "/api/health", Count: 2},
+					{Resource: "/api/orders", Count: 2},
+					{Resource: "/api/items", Count: 1},
+				},
+				ResponseCodes: []stats.ResponseCodeStat{
+					{Status: 200, Count: 2},
+					{Status: 201, Count: 1},
+					{Status: 404, Count: 1},
+					{Status: 500, Count: 1},
+				},
+			},
+		},
+		{
+			name: "both date boundaries inclusive in UTC",
+			from: "2025-03-02",
+			to:   "2025-03-03",
+			wantStats: stats.Stats{
+				TotalRequests: 2,
+				ResponseSize:  stats.ResponseSizeStats{Average: 350, Max: 400, P95: 400},
+				Resources: []stats.ResourceStat{
+					{Resource: "/api/items", Count: 1},
+					{Resource: "/api/orders", Count: 1},
+				},
+				ResponseCodes: []stats.ResponseCodeStat{
+					{Status: 201, Count: 1},
+					{Status: 404, Count: 1},
+				},
+			},
+		},
+		{
+			name: "single day range includes UTC-shifted record",
+			from: "2025-03-01",
+			to:   "2025-03-01",
+			wantStats: stats.Stats{
+				TotalRequests: 2,
+				ResponseSize:  stats.ResponseSizeStats{Average: 150, Max: 200, P95: 200},
+				Resources: []stats.ResourceStat{
+					{Resource: "/api/health", Count: 1},
+					{Resource: "/api/orders", Count: 1},
+				},
+				ResponseCodes: []stats.ResponseCodeStat{
+					{Status: 200, Count: 2},
+				},
+			},
+		},
+		{
+			name: "only from boundary",
+			from: "2025-03-03",
+			wantStats: stats.Stats{
+				TotalRequests: 2,
+				ResponseSize:  stats.ResponseSizeStats{Average: 450, Max: 500, P95: 500},
+				Resources: []stats.ResourceStat{
+					{Resource: "/api/health", Count: 1},
+					{Resource: "/api/items", Count: 1},
+				},
+				ResponseCodes: []stats.ResponseCodeStat{
+					{Status: 404, Count: 1},
+					{Status: 500, Count: 1},
+				},
+			},
+		},
+		{
+			name: "only to boundary",
+			to:   "2025-03-02",
+			wantStats: stats.Stats{
+				TotalRequests: 3,
+				ResponseSize:  stats.ResponseSizeStats{Average: 200, Max: 300, P95: 300},
+				Resources: []stats.ResourceStat{
+					{Resource: "/api/orders", Count: 2},
+					{Resource: "/api/health", Count: 1},
+				},
+				ResponseCodes: []stats.ResponseCodeStat{
+					{Status: 200, Count: 2},
+					{Status: 201, Count: 1},
+				},
+			},
+		},
+		{
+			name: "all records filtered out",
+			from: "2025-04-01",
+			to:   "2025-04-02",
+			wantStats: stats.Stats{
+				TotalRequests: 0,
+				ResponseSize:  stats.ResponseSizeStats{},
+				Resources:     []stats.ResourceStat{},
+				ResponseCodes: []stats.ResponseCodeStat{},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var stderr bytes.Buffer
+			got, err := app.Analyze(context.Background(), config.Config{
+				Path: filepath.Join(tmpDir, "*"),
+				From: tc.from,
+				To:   tc.to,
+			}, &stderr)
+			if err != nil {
+				t.Fatalf("Analyze() unexpected error: %v", err)
+			}
+
+			if !slices.Equal(got.Sources, wantSources) {
+				t.Errorf("Sources = %v, want %v", got.Sources, wantSources)
+			}
+			if got.Stats.TotalRequests != tc.wantStats.TotalRequests {
+				t.Errorf("TotalRequests = %d, want %d", got.Stats.TotalRequests, tc.wantStats.TotalRequests)
+			}
+			if got.Stats.ResponseSize != tc.wantStats.ResponseSize {
+				t.Errorf("ResponseSize = %+v, want %+v", got.Stats.ResponseSize, tc.wantStats.ResponseSize)
+			}
+			if got.Stats.Resources == nil {
+				t.Error("Resources must be non-nil slice")
+			}
+			if !slices.Equal(got.Stats.Resources, tc.wantStats.Resources) {
+				t.Errorf("Resources = %+v, want %+v", got.Stats.Resources, tc.wantStats.Resources)
+			}
+			if got.Stats.ResponseCodes == nil {
+				t.Error("ResponseCodes must be non-nil slice")
+			}
+			if !slices.Equal(got.Stats.ResponseCodes, tc.wantStats.ResponseCodes) {
+				t.Errorf("ResponseCodes = %+v, want %+v", got.Stats.ResponseCodes, tc.wantStats.ResponseCodes)
+			}
+			if !strings.Contains(stderr.String(), "warning:") || !strings.Contains(stderr.String(), "line 2") {
+				t.Errorf("stderr = %q, want warning for malformed line 2", stderr.String())
+			}
+		})
+	}
+}
+
+func TestAnalyzeHTTPSource(t *testing.T) {
+	t.Parallel()
+
+	payload := strings.Join([]string{
+		`93.180.71.3 - - [01/Mar/2025:08:05:32 +0000] "GET /a HTTP/1.1" 200 42 "-" "curl/8.4.0"`,
+		`93.180.71.3 - - [02/Mar/2025:08:05:32 +0000] "GET /b HTTP/1.1" 404 128 "-" "curl/8.4.0"`,
+		`93.180.71.3 - - [03/Mar/2025:08:05:32 +0000] "GET /a HTTP/1.1" 200 318 "-" "curl/8.4.0"`,
+	}, "\n") + "\n"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(payload))
+	}))
+	t.Cleanup(srv.Close)
+
+	sourceURL := srv.URL + "/access.log"
+	var stderr bytes.Buffer
+	got, err := app.Analyze(context.Background(), config.Config{
+		Path: sourceURL,
+	}, &stderr)
+	if err != nil {
+		t.Fatalf("Analyze() unexpected error: %v", err)
+	}
+
+	if !slices.Equal(got.Sources, []string{sourceURL}) {
+		t.Errorf("Sources = %v, want [%s]", got.Sources, sourceURL)
+	}
+	if got.Stats.TotalRequests != 3 {
+		t.Errorf("TotalRequests = %d, want 3", got.Stats.TotalRequests)
+	}
+	wantSize := stats.ResponseSizeStats{Average: 162.67, Max: 318, P95: 318}
+	if got.Stats.ResponseSize != wantSize {
+		t.Errorf("ResponseSize = %+v, want %+v", got.Stats.ResponseSize, wantSize)
+	}
+	wantResources := []stats.ResourceStat{
+		{Resource: "/a", Count: 2},
+		{Resource: "/b", Count: 1},
+	}
+	if !slices.Equal(got.Stats.Resources, wantResources) {
+		t.Errorf("Resources = %+v, want %+v", got.Stats.Resources, wantResources)
+	}
+	wantCodes := []stats.ResponseCodeStat{
+		{Status: 200, Count: 2},
+		{Status: 404, Count: 1},
+	}
+	if !slices.Equal(got.Stats.ResponseCodes, wantCodes) {
+		t.Errorf("ResponseCodes = %+v, want %+v", got.Stats.ResponseCodes, wantCodes)
+	}
+}
+
+func TestAnalyzeRejectsInvalidDateFilter(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		from    string
+		to      string
+		wantErr error
+	}{
+		{
+			name:    "invalid date format",
+			from:    "2025/03/01",
+			wantErr: filter.ErrInvalidDate,
+		},
+		{
+			name:    "from after to",
+			from:    "2025-03-10",
+			to:      "2025-03-01",
+			wantErr: filter.ErrInvalidDateRange,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := app.Analyze(context.Background(), config.Config{
+				Path: "unused.log",
+				From: tc.from,
+				To:   tc.to,
+			}, nil)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Analyze() error = %v, want %v", err, tc.wantErr)
+			}
+		})
 	}
 }

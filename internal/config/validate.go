@@ -17,7 +17,7 @@ var (
 	ErrOutputAlreadyExists = errors.New("output file already exists")
 	ErrOutputDirNotFound   = errors.New("output parent directory does not exist")
 	ErrInvalidDate         = errors.New("invalid date format: expected YYYY-MM-DD")
-	ErrInvalidDateRange    = errors.New("invalid date range: 'from' must be strictly before 'to'")
+	ErrInvalidDateRange    = errors.New("invalid date range: 'from' must not be after 'to'")
 )
 
 func Validate(cfg Config) error {
@@ -115,8 +115,8 @@ func validateDateRange(fromStr, toStr string) error {
 		hasTo = true
 	}
 
-	if hasFrom && hasTo && !fromTime.Before(toTime) {
-		return fmt.Errorf("%w: from (%s) >= to (%s)", ErrInvalidDateRange, fromStr, toStr)
+	if hasFrom && hasTo && fromTime.After(toTime) {
+		return fmt.Errorf("%w: from (%s) > to (%s)", ErrInvalidDateRange, fromStr, toStr)
 	}
 
 	return nil

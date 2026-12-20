@@ -10,8 +10,10 @@ import (
 	"os"
 
 	"github.com/enott2912-beep/faultscope/internal/config"
+	"github.com/enott2912-beep/faultscope/internal/filter"
 	"github.com/enott2912-beep/faultscope/internal/parser"
 	"github.com/enott2912-beep/faultscope/internal/source"
+	"github.com/enott2912-beep/faultscope/internal/stats"
 )
 
 const (
@@ -19,6 +21,11 @@ const (
 	ExitInternalError = 1
 	ExitUsageError    = 2
 )
+
+type AnalysisResult struct {
+	Sources []string
+	Stats   stats.Stats
+}
 
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if stdout == nil {
@@ -42,23 +49,45 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return ExitUsageError
 	}
 
-	sources, err := source.Resolve(cfg.Path)
-	if err != nil {
-		fmt.Fprintf(stderr, "failed to resolve log source: %v\n", err)
-		return classifySourceError(err)
-	}
-
-	for _, src := range sources {
-		if err := readSource(ctx, src, stderr); err != nil {
-			fmt.Fprintf(stderr, "failed to read source %q: %v\n", src.Name(), err)
-			return classifySourceError(err)
-		}
+	if _, err := Analyze(ctx, cfg, stderr); err != nil {
+		fmt.Fprintln(stderr, err)
+		return classifyError(err)
 	}
 
 	return ExitOK
 }
 
-func classifySourceError(err error) int {
+func Analyze(ctx context.Context, cfg config.Config, warningOut io.Writer) (AnalysisResult, error) {
+	if warningOut == nil {
+		warningOut = io.Discard
+	}
+
+	dateFilter, err := filter.NewDateRange(cfg.From, cfg.To)
+	if err != nil {
+		return AnalysisResult{}, fmt.Errorf("invalid date filter: %w", err)
+	}
+
+	sources, err := source.Resolve(cfg.Path)
+	if err != nil {
+		return AnalysisResult{}, fmt.Errorf("failed to resolve log source: %w", err)
+	}
+
+	agg := stats.NewAggregator()
+	sourceNames := make([]string, 0, len(sources))
+	for _, src := range sources {
+		if err := readSource(ctx, src, dateFilter, agg, warningOut); err != nil {
+			return AnalysisResult{}, fmt.Errorf("failed to read source %q: %w", src.Name(), err)
+		}
+		sourceNames = append(sourceNames, src.Name())
+	}
+
+	return AnalysisResult{
+		Sources: sourceNames,
+		Stats:   agg.Result(),
+	}, nil
+}
+
+func classifyError(err error) int {
 	if errors.Is(err, context.Canceled) {
 		return ExitInternalError
 	}
@@ -66,6 +95,8 @@ func classifySourceError(err error) int {
 	expectedErrors := []error{
 		os.ErrNotExist,
 		os.ErrPermission,
+		filter.ErrInvalidDate,
+		filter.ErrInvalidDateRange,
 		source.ErrEmptySourcePath,
 		source.ErrUnsupportedScheme,
 		source.ErrInvalidURL,
@@ -89,7 +120,13 @@ func classifySourceError(err error) int {
 	return ExitInternalError
 }
 
-func readSource(ctx context.Context, src source.Source, warningOut io.Writer) (err error) {
+func readSource(
+	ctx context.Context,
+	src source.Source,
+	dateFilter filter.DateFilter,
+	agg *stats.Aggregator,
+	warningOut io.Writer,
+) (err error) {
 	rc, err := src.Open(ctx)
 	if err != nil {
 		return err
@@ -101,15 +138,30 @@ func readSource(ctx context.Context, src source.Source, warningOut io.Writer) (e
 		}
 	}()
 
-	return consumeStream(rc, src.Name(), warningOut)
+	return consumeStream(rc, src.Name(), dateFilter, agg, warningOut)
 }
 
-func consumeStream(r io.Reader, sourceName string, warningOut io.Writer) error {
+func consumeStream(
+	r io.Reader,
+	sourceName string,
+	dateFilter filter.DateFilter,
+	agg *stats.Aggregator,
+	warningOut io.Writer,
+) error {
 	if warningOut == nil {
 		warningOut = io.Discard
 	}
 
-	return parser.Parse(r, nil, func(line int, err error) {
-		fmt.Fprintf(warningOut, "warning: %s (line %d): %v\n", sourceName, line, err)
-	})
+	return parser.Parse(
+		r,
+		func(record parser.LogRecord) error {
+			if dateFilter.Match(record.Timestamp) {
+				agg.Add(record)
+			}
+			return nil
+		},
+		func(line int, err error) {
+			fmt.Fprintf(warningOut, "warning: %s (line %d): %v\n", sourceName, line, err)
+		},
+	)
 }
