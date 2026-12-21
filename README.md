@@ -12,7 +12,7 @@ The project aims to provide a CLI for analyzing NGINX access logs, an interactiv
 - [x] Local files, glob patterns, and HTTP sources
 - [x] Date-based filtering
 - [x] Request statistics and response size percentiles
-- [ ] JSON and Markdown reports
+- [x] JSON and Markdown reports
 - [ ] Interactive TUI dashboard
 - [ ] MCP server integration
 - [ ] Unit, integration, and end-to-end tests

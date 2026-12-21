@@ -12,6 +12,7 @@ import (
 	"github.com/enott2912-beep/faultscope/internal/config"
 	"github.com/enott2912-beep/faultscope/internal/filter"
 	"github.com/enott2912-beep/faultscope/internal/parser"
+	"github.com/enott2912-beep/faultscope/internal/report"
 	"github.com/enott2912-beep/faultscope/internal/source"
 	"github.com/enott2912-beep/faultscope/internal/stats"
 )
@@ -49,8 +50,20 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return ExitUsageError
 	}
 
-	if _, err := Analyze(ctx, cfg, stderr); err != nil {
+	result, err := Analyze(ctx, cfg, stderr)
+	if err != nil {
 		fmt.Fprintln(stderr, err)
+		return classifyError(err)
+	}
+
+	payload, err := report.Render(report.FromAnalysis(result.Sources, result.Stats), cfg.Format)
+	if err != nil {
+		fmt.Fprintf(stderr, "failed to generate report: %v\n", err)
+		return classifyError(err)
+	}
+
+	if err := report.WriteFile(cfg.Output, payload); err != nil {
+		fmt.Fprintf(stderr, "failed to write report: %v\n", err)
 		return classifyError(err)
 	}
 
@@ -95,6 +108,8 @@ func classifyError(err error) int {
 	expectedErrors := []error{
 		os.ErrNotExist,
 		os.ErrPermission,
+		os.ErrExist,
+		report.ErrOutputExists,
 		filter.ErrInvalidDate,
 		filter.ErrInvalidDateRange,
 		source.ErrEmptySourcePath,

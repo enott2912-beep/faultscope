@@ -3,6 +3,7 @@ package app_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"github.com/enott2912-beep/faultscope/internal/app"
 	"github.com/enott2912-beep/faultscope/internal/config"
 	"github.com/enott2912-beep/faultscope/internal/filter"
+	"github.com/enott2912-beep/faultscope/internal/report"
 	"github.com/enott2912-beep/faultscope/internal/stats"
 )
 
@@ -55,6 +57,7 @@ func TestRun(t *testing.T) {
 		wantCode       int
 		wantStdoutPart string
 		wantStderrPart string
+		checkOutput    string
 		checkNoOutput  string
 	}{
 		{
@@ -64,7 +67,7 @@ func TestRun(t *testing.T) {
 			wantStdoutPart: "Usage: faultscope",
 		},
 		{
-			name: "valid local file succeeds without creating report file yet",
+			name: "valid local file succeeds and creates JSON report",
 			args: []string{
 				"--path", logA,
 				"--format", "json",
@@ -72,11 +75,11 @@ func TestRun(t *testing.T) {
 				"--from", "2025-03-01",
 				"--to", "2025-03-10",
 			},
-			wantCode:      app.ExitOK,
-			checkNoOutput: filepath.Join(tmpDir, "out-local.json"),
+			wantCode:    app.ExitOK,
+			checkOutput: filepath.Join(tmpDir, "out-local.json"),
 		},
 		{
-			name: "valid single-day range succeeds without creating report file yet",
+			name: "valid single-day range succeeds and creates JSON report",
 			args: []string{
 				"--path", logA,
 				"--format", "json",
@@ -84,26 +87,27 @@ func TestRun(t *testing.T) {
 				"--from", "2025-03-03",
 				"--to", "2025-03-03",
 			},
-			wantCode:      app.ExitOK,
-			checkNoOutput: filepath.Join(tmpDir, "out-single-day.json"),
+			wantCode:    app.ExitOK,
+			checkOutput: filepath.Join(tmpDir, "out-single-day.json"),
 		},
 		{
-			name: "valid glob pattern with default markdown format succeeds",
+			name: "valid glob pattern with default markdown format creates markdown report",
 			args: []string{
 				"-p", filepath.Join(tmpDir, "*"),
 				"-o", filepath.Join(tmpDir, "out-glob.md"),
 			},
-			wantCode:      app.ExitOK,
-			checkNoOutput: filepath.Join(tmpDir, "out-glob.md"),
+			wantCode:    app.ExitOK,
+			checkOutput: filepath.Join(tmpDir, "out-glob.md"),
 		},
 		{
-			name: "valid HTTP source succeeds",
+			name: "valid HTTP source creates JSON report",
 			args: []string{
 				"-p", srv.URL + "/ok.log",
 				"-f", "json",
 				"-o", filepath.Join(tmpDir, "out-http.json"),
 			},
-			wantCode: app.ExitOK,
+			wantCode:    app.ExitOK,
+			checkOutput: filepath.Join(tmpDir, "out-http.json"),
 		},
 		{
 			name:           "unknown CLI flag exits 2",
@@ -140,6 +144,7 @@ func TestRun(t *testing.T) {
 			},
 			wantCode:       app.ExitUsageError,
 			wantStderrPart: "failed to read source",
+			checkNoOutput:  filepath.Join(tmpDir, "out-missing.json"),
 		},
 		{
 			name: "unmatched glob exits 2",
@@ -195,9 +200,18 @@ func TestRun(t *testing.T) {
 			if tc.wantStderrPart != "" && !strings.Contains(stderr.String(), tc.wantStderrPart) {
 				t.Fatalf("stderr = %q, want substring %q", stderr.String(), tc.wantStderrPart)
 			}
+			if tc.checkOutput != "" {
+				info, err := os.Stat(tc.checkOutput)
+				if err != nil {
+					t.Fatalf("expected report file %q to be created: %v", tc.checkOutput, err)
+				}
+				if info.Size() == 0 {
+					t.Fatalf("report file %q is empty", tc.checkOutput)
+				}
+			}
 			if tc.checkNoOutput != "" {
 				if _, err := os.Stat(tc.checkNoOutput); !os.IsNotExist(err) {
-					t.Fatalf("expected report file %q not to be created yet, stat err = %v", tc.checkNoOutput, err)
+					t.Fatalf("expected report file %q not to be created, stat err = %v", tc.checkNoOutput, err)
 				}
 			}
 		})
@@ -499,5 +513,135 @@ func TestAnalyzeRejectsInvalidDateFilter(t *testing.T) {
 				t.Fatalf("Analyze() error = %v, want %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestRunGeneratesReports(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	logPath := filepath.Join(tmpDir, "access.log")
+	content := strings.Join([]string{
+		`93.180.71.3 - - [01/Mar/2025:08:05:32 +0000] "GET /api/health HTTP/1.1" 200 100 "-" "curl/8.4.0"`,
+		`217.168.17.5 - - [02/Mar/2025:11:20:45 +0000] "POST /api/orders HTTP/1.1" 201 200 "-" "Mozilla/5.0"`,
+		`80.91.33.133 - - [03/Mar/2025:14:35:01 +0000] "GET /api/health HTTP/1.1" 404 300 "-" "Mozilla/5.0"`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(logPath, []byte(content), 0o644); err != nil {
+		t.Fatalf("write log fixture: %v", err)
+	}
+
+	jsonPath := filepath.Join(tmpDir, "report.json")
+	mdPath := filepath.Join(tmpDir, "report.md")
+
+	for _, tc := range []struct {
+		format string
+		output string
+	}{
+		{format: config.FormatJSON, output: jsonPath},
+		{format: config.FormatMarkdown, output: mdPath},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := app.Run(context.Background(), []string{
+			"-p", logPath,
+			"-f", tc.format,
+			"-o", tc.output,
+		}, &stdout, &stderr)
+		if code != app.ExitOK {
+			t.Fatalf("Run(%s) code = %d, want %d (stderr: %s)", tc.format, code, app.ExitOK, stderr.String())
+		}
+	}
+
+	jsonBytes, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatalf("read JSON report: %v", err)
+	}
+	var got report.Data
+	if err := json.Unmarshal(jsonBytes, &got); err != nil {
+		t.Fatalf("JSON report is invalid: %v\n%s", err, jsonBytes)
+	}
+	if !slices.Equal(got.Files, []string{logPath}) {
+		t.Errorf("Files = %v, want [%s]", got.Files, logPath)
+	}
+	if got.TotalRequestsCount != 3 {
+		t.Errorf("TotalRequestsCount = %d, want 3", got.TotalRequestsCount)
+	}
+	wantSize := report.ResponseSize{Average: 200, Max: 300, P95: 300}
+	if got.ResponseSizeInBytes != wantSize {
+		t.Errorf("ResponseSizeInBytes = %+v, want %+v", got.ResponseSizeInBytes, wantSize)
+	}
+	wantResources := []report.ResourceStat{
+		{Resource: "/api/health", Count: 2},
+		{Resource: "/api/orders", Count: 1},
+	}
+	if !slices.Equal(got.Resources, wantResources) {
+		t.Errorf("Resources = %+v, want %+v", got.Resources, wantResources)
+	}
+	wantCodes := []report.ResponseCode{
+		{Status: 200, Count: 1},
+		{Status: 201, Count: 1},
+		{Status: 404, Count: 1},
+	}
+	if !slices.Equal(got.ResponseCodes, wantCodes) {
+		t.Errorf("ResponseCodes = %+v, want %+v", got.ResponseCodes, wantCodes)
+	}
+
+	mdBytes, err := os.ReadFile(mdPath)
+	if err != nil {
+		t.Fatalf("read Markdown report: %v", err)
+	}
+	md := string(mdBytes)
+	for _, want := range []string{
+		"# FaultScope Report",
+		"- " + logPath,
+		"Total requests: 3",
+		"| Average | 200.00 |",
+		"| Max | 300 |",
+		"| P95 | 300.00 |",
+		"| /api/health | 2 |",
+		"| /api/orders | 1 |",
+		"| 200 | 1 |",
+		"| 404 | 1 |",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("Markdown report missing %q:\n%s", want, md)
+		}
+	}
+}
+
+func TestRunProtectsExistingOutput(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	logPath := filepath.Join(tmpDir, "access.log")
+	content := `93.180.71.3 - - [01/Mar/2025:08:05:32 +0000] "GET /api/health HTTP/1.1" 200 100 "-" "curl/8.4.0"` + "\n"
+	if err := os.WriteFile(logPath, []byte(content), 0o644); err != nil {
+		t.Fatalf("write log fixture: %v", err)
+	}
+
+	existingPath := filepath.Join(tmpDir, "existing.json")
+	const existingContent = "do not overwrite"
+	if err := os.WriteFile(existingPath, []byte(existingContent), 0o644); err != nil {
+		t.Fatalf("write existing output fixture: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := app.Run(context.Background(), []string{
+		"-p", logPath,
+		"-f", "json",
+		"-o", existingPath,
+	}, &stdout, &stderr)
+	if code != app.ExitUsageError {
+		t.Fatalf("Run() code = %d, want %d (stderr: %s)", code, app.ExitUsageError, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "already exists") {
+		t.Errorf("stderr = %q, want existing output error", stderr.String())
+	}
+
+	got, err := os.ReadFile(existingPath)
+	if err != nil {
+		t.Fatalf("read existing output: %v", err)
+	}
+	if string(got) != existingContent {
+		t.Fatalf("existing output content = %q, want %q", got, existingContent)
 	}
 }
