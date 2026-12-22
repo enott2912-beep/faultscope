@@ -41,29 +41,29 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if errors.Is(err, flag.ErrHelp) {
 			return ExitOK
 		}
-		fmt.Fprintf(stderr, "invalid arguments: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "invalid arguments: %v\n", err)
 		return ExitUsageError
 	}
 
 	if err := config.Validate(cfg); err != nil {
-		fmt.Fprintf(stderr, "invalid configuration: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "invalid configuration: %v\n", err)
 		return ExitUsageError
 	}
 
 	result, err := Analyze(ctx, cfg, stderr)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return classifyError(err)
 	}
 
 	payload, err := report.Render(report.FromAnalysis(result.Sources, result.Stats), cfg.Format)
 	if err != nil {
-		fmt.Fprintf(stderr, "failed to generate report: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "failed to generate report: %v\n", err)
 		return classifyError(err)
 	}
 
 	if err := report.WriteFile(cfg.Output, payload); err != nil {
-		fmt.Fprintf(stderr, "failed to write report: %v\n", err)
+		_, _ = fmt.Fprintf(stderr, "failed to write report: %v\n", err)
 		return classifyError(err)
 	}
 
@@ -176,7 +176,7 @@ func consumeStream(
 			return nil
 		},
 		func(line int, err error) {
-			fmt.Fprintf(warningOut, "warning: %s (line %d): %v\n", sourceName, line, err)
+			_, _ = fmt.Fprintf(warningOut, "warning: %s (line %d): %v\n", sourceName, line, err)
 		},
 	)
 }

@@ -32,7 +32,7 @@ func (s *HTTPSource) Name() string {
 func (s *HTTPSource) Open(ctx context.Context) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.rawURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidURL, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidURL, err)
 	}
 
 	resp, err := s.client.Do(req)

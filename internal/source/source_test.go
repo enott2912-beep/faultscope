@@ -54,7 +54,7 @@ func TestFileSource(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Open() unexpected error: %v", err)
 		}
-		defer rc.Close()
+		defer func() { _ = rc.Close() }()
 
 		got, err := readAsConsumer(rc)
 		if err != nil {
@@ -73,7 +73,7 @@ func TestFileSource(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Open() unexpected error: %v", err)
 		}
-		defer rc.Close()
+		defer func() { _ = rc.Close() }()
 
 		got, err := readAsConsumer(rc)
 		if err != nil {
@@ -241,7 +241,7 @@ func TestHTTPSource(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Open() unexpected error: %v", err)
 		}
-		defer rc.Close()
+		defer func() { _ = rc.Close() }()
 
 		got, err := readAsConsumer(rc)
 		if err != nil {

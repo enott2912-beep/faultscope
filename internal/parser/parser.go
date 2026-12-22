@@ -43,12 +43,12 @@ func ParseLine(line string) (LogRecord, error) {
 
 	remoteAddr, err := netip.ParseAddr(matches[1])
 	if err != nil {
-		return LogRecord{}, fmt.Errorf("%w: invalid remote address %q: %v", ErrMalformedRecord, matches[1], err)
+		return LogRecord{}, fmt.Errorf("%w: invalid remote address %q: %w", ErrMalformedRecord, matches[1], err)
 	}
 
 	timestamp, err := time.Parse(timestampLayout, matches[2])
 	if err != nil {
-		return LogRecord{}, fmt.Errorf("%w: invalid timestamp %q: %v", ErrMalformedRecord, matches[2], err)
+		return LogRecord{}, fmt.Errorf("%w: invalid timestamp %q: %w", ErrMalformedRecord, matches[2], err)
 	}
 
 	method, resource, protocol, err := parseRequest(matches[3])

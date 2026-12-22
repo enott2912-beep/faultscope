@@ -59,7 +59,7 @@ func validateGlobSyntax(pattern string) error {
 			continue
 		}
 		if _, err := path.Match(seg, ""); err != nil {
-			return fmt.Errorf("%w: %q: %v", ErrInvalidGlobPattern, pattern, err)
+			return fmt.Errorf("%w: %q: %w", ErrInvalidGlobPattern, pattern, err)
 		}
 	}
 	return nil
@@ -68,7 +68,7 @@ func validateGlobSyntax(pattern string) error {
 func expandStandardGlob(pattern string) ([]string, error) {
 	matches, err := filepath.Glob(pattern)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %q: %v", ErrInvalidGlobPattern, pattern, err)
+		return nil, fmt.Errorf("%w: %q: %w", ErrInvalidGlobPattern, pattern, err)
 	}
 	return matches, nil
 }
@@ -116,7 +116,8 @@ func expandRecursiveGlob(pattern string) ([]string, error) {
 	var matched []string
 	walkErr := filepath.WalkDir(baseDir, func(currPath string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			// Skip entries that disappear or cannot be inspected while expanding the glob.
+			return nil //nolint:nilerr // Partial glob results are preferred over aborting the walk.
 		}
 		if currPath == baseDir {
 			return nil
@@ -127,7 +128,8 @@ func expandRecursiveGlob(pattern string) ([]string, error) {
 
 		rel, relErr := filepath.Rel(baseDir, currPath)
 		if relErr != nil {
-			return nil
+			// Skip paths that cannot be expressed relative to the glob base.
+			return nil //nolint:nilerr // A single unmappable path should not fail the whole glob.
 		}
 		relSegments := strings.Split(filepath.ToSlash(rel), "/")
 		if matchSegments(remPattern, relSegments) {

@@ -44,14 +44,14 @@ func ParseArgs(args []string, usageOut io.Writer) (Config, error) {
 
 	fs.Usage = func() {
 		out := fs.Output()
-		fmt.Fprintln(out, "Usage: faultscope --path <source> [--format <json|markdown>] --output <file> [--from YYYY-MM-DD] [--to YYYY-MM-DD]")
-		fmt.Fprintln(out, "\nFlags:")
-		fmt.Fprintln(out, "  -p, --path string     Log source: local .log/.txt file, glob pattern, or HTTP(S) URL (required)")
-		fmt.Fprintln(out, "  -f, --format string   Report format: json or markdown (default \"markdown\")")
-		fmt.Fprintln(out, "  -o, --output string   Output report file path (required)")
-		fmt.Fprintln(out, "      --from string     Start date in YYYY-MM-DD format (optional)")
-		fmt.Fprintln(out, "      --to string       End date in YYYY-MM-DD format (optional)")
-		fmt.Fprintln(out, "  -h, --help            Show this help message")
+		_, _ = fmt.Fprintln(out, "Usage: faultscope --path <source> [--format <json|markdown>] --output <file> [--from YYYY-MM-DD] [--to YYYY-MM-DD]")
+		_, _ = fmt.Fprintln(out, "\nFlags:")
+		_, _ = fmt.Fprintln(out, "  -p, --path string     Log source: local .log/.txt file, glob pattern, or HTTP(S) URL (required)")
+		_, _ = fmt.Fprintln(out, "  -f, --format string   Report format: json or markdown (default \"markdown\")")
+		_, _ = fmt.Fprintln(out, "  -o, --output string   Output report file path (required)")
+		_, _ = fmt.Fprintln(out, "      --from string     Start date in YYYY-MM-DD format (optional)")
+		_, _ = fmt.Fprintln(out, "      --to string       End date in YYYY-MM-DD format (optional)")
+		_, _ = fmt.Fprintln(out, "  -h, --help            Show this help message")
 	}
 
 	if err := fs.Parse(args); err != nil {

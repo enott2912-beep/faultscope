@@ -15,7 +15,7 @@ The project aims to provide a CLI for analyzing NGINX access logs, an interactiv
 - [x] JSON and Markdown reports
 - [ ] Interactive TUI dashboard
 - [ ] MCP server integration
-- [ ] Unit, integration, and end-to-end tests
+- [x] Unit, integration, and end-to-end tests
 
 ## CLI Flags
 
@@ -28,6 +28,16 @@ The project aims to provide a CLI for analyzing NGINX access logs, an interactiv
 | `--to` | No | — | Inclusive end date (`YYYY-MM-DD`) |
 
 Exit codes: `0` — success, `1` — unexpected internal error, `2` — invalid CLI usage or expected source error.
+
+## Testing
+
+Run the full quality check, including formatting, `go vet`, `golangci-lint`, and race-enabled tests:
+
+```sh
+make check
+```
+
+Individual targets are available for `make test`, `make test-race`, `make vet`, `make lint`, and `make fmt-check`. End-to-end tests build and execute the real CLI in `e2e/`.
 
 ## Tech Stack
 
