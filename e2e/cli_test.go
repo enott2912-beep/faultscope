@@ -329,6 +329,59 @@ func TestCLIExitCodes(t *testing.T) {
 			outputPath:  func(dir string) string { return filepath.Join(dir, "existing.json") },
 			wantContent: "do not overwrite",
 		},
+		{
+			name: "tui without path exits 2",
+			setup: func(*testing.T, string) []string {
+				return []string{"--tui"}
+			},
+			wantCode:   2,
+			wantStderr: "invalid configuration",
+		},
+		{
+			name: "tui with invalid date exits 2",
+			setup: func(t *testing.T, dir string) []string {
+				return []string{
+					"--tui",
+					"-p", writeLogFixture(t, dir),
+					"--from", "2025/03/01",
+				}
+			},
+			wantCode:   2,
+			wantStderr: "invalid configuration",
+		},
+		{
+			name: "tui with mismatched output extension exits 2",
+			setup: func(t *testing.T, dir string) []string {
+				return []string{
+					"--tui",
+					"-p", writeLogFixture(t, dir),
+					"-f", "json",
+					"-o", filepath.Join(dir, "report.md"),
+				}
+			},
+			wantCode:   2,
+			wantStderr: "invalid configuration",
+			outputPath: func(dir string) string { return filepath.Join(dir, "report.md") },
+		},
+		{
+			name: "tui with existing output exits 2 and remains unchanged",
+			setup: func(t *testing.T, dir string) []string {
+				output := filepath.Join(dir, "existing-tui.json")
+				if err := os.WriteFile(output, []byte("keep me"), 0o644); err != nil {
+					t.Fatalf("write existing output: %v", err)
+				}
+				return []string{
+					"--tui",
+					"-p", writeLogFixture(t, dir),
+					"-f", "json",
+					"-o", output,
+				}
+			},
+			wantCode:    2,
+			wantStderr:  "already exists",
+			outputPath:  func(dir string) string { return filepath.Join(dir, "existing-tui.json") },
+			wantContent: "keep me",
+		},
 	}
 
 	for _, tc := range tests {

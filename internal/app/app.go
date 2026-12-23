@@ -15,6 +15,7 @@ import (
 	"github.com/enott2912-beep/faultscope/internal/report"
 	"github.com/enott2912-beep/faultscope/internal/source"
 	"github.com/enott2912-beep/faultscope/internal/stats"
+	"github.com/enott2912-beep/faultscope/internal/tui"
 )
 
 const (
@@ -28,7 +29,15 @@ type AnalysisResult struct {
 	Stats   stats.Stats
 }
 
+type tuiRunner func(ctx context.Context, data tui.Data) error
+
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return run(ctx, args, stdout, stderr, func(ctx context.Context, data tui.Data) error {
+		return tui.Run(ctx, data)
+	})
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, launchTUI tuiRunner) int {
 	if stdout == nil {
 		stdout = io.Discard
 	}
@@ -50,24 +59,98 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return ExitUsageError
 	}
 
+	if cfg.TUI {
+		return runInteractive(ctx, cfg, stderr, launchTUI)
+	}
+
 	result, err := Analyze(ctx, cfg, stderr)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return classifyError(err)
 	}
 
-	payload, err := report.Render(report.FromAnalysis(result.Sources, result.Stats), cfg.Format)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "failed to generate report: %v\n", err)
-		return classifyError(err)
-	}
-
-	if err := report.WriteFile(cfg.Output, payload); err != nil {
-		_, _ = fmt.Fprintf(stderr, "failed to write report: %v\n", err)
+	if err := writeReport(cfg, result); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
 		return classifyError(err)
 	}
 
 	return ExitOK
+}
+
+func runInteractive(ctx context.Context, cfg config.Config, stderr io.Writer, launchTUI tuiRunner) int {
+	warnings := newWarningCollector(maxRetainedWarnings)
+	result, err := Analyze(ctx, cfg, warnings)
+	warnings.Flush()
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return classifyError(err)
+	}
+
+	if cfg.Output != "" {
+		if err := writeReport(cfg, result); err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return classifyError(err)
+		}
+	}
+
+	data := buildTUIData(cfg, result, warnings.Summary())
+	if err := launchTUI(ctx, data); err != nil {
+		_, _ = fmt.Fprintf(stderr, "failed to run TUI: %v\n", err)
+		return ExitInternalError
+	}
+
+	return ExitOK
+}
+
+func writeReport(cfg config.Config, result AnalysisResult) error {
+	payload, err := report.Render(report.FromAnalysis(result.Sources, result.Stats), cfg.Format)
+	if err != nil {
+		return fmt.Errorf("failed to generate report: %w", err)
+	}
+
+	if err := report.WriteFile(cfg.Output, payload); err != nil {
+		return fmt.Errorf("failed to write report: %w", err)
+	}
+
+	return nil
+}
+
+func buildTUIData(cfg config.Config, result AnalysisResult, warnings warningSummary) tui.Data {
+	resources := make([]tui.ResourceStat, 0, len(result.Stats.Resources))
+	for _, r := range result.Stats.Resources {
+		resources = append(resources, tui.ResourceStat{
+			Resource: r.Resource,
+			Count:    r.Count,
+		})
+	}
+
+	codes := make([]tui.ResponseCode, 0, len(result.Stats.ResponseCodes))
+	for _, c := range result.Stats.ResponseCodes {
+		codes = append(codes, tui.ResponseCode{
+			Status: c.Status,
+			Count:  c.Count,
+		})
+	}
+
+	return tui.Data{
+		Sources:       append([]string{}, result.Sources...),
+		From:          cfg.From,
+		To:            cfg.To,
+		TotalRequests: result.Stats.TotalRequests,
+		ResponseSize: tui.ResponseSize{
+			Average: result.Stats.ResponseSize.Average,
+			Max:     result.Stats.ResponseSize.Max,
+			P95:     result.Stats.ResponseSize.P95,
+		},
+		Resources:     resources,
+		ResponseCodes: codes,
+		Warnings: tui.WarningSummary{
+			Total:     warnings.total,
+			Samples:   warnings.samples,
+			Truncated: warnings.truncated,
+		},
+		ReportPath: cfg.Output,
+	}
 }
 
 func Analyze(ctx context.Context, cfg config.Config, warningOut io.Writer) (AnalysisResult, error) {

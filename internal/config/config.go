@@ -22,6 +22,7 @@ type Config struct {
 	Output string
 	From   string
 	To     string
+	TUI    bool
 }
 
 func ParseArgs(args []string, usageOut io.Writer) (Config, error) {
@@ -41,16 +42,18 @@ func ParseArgs(args []string, usageOut io.Writer) (Config, error) {
 
 	fs.StringVar(&cfg.From, "from", "", "Start date filter in YYYY-MM-DD format (optional)")
 	fs.StringVar(&cfg.To, "to", "", "End date filter in YYYY-MM-DD format (optional)")
+	fs.BoolVar(&cfg.TUI, "tui", false, "Launch interactive TUI dashboard")
 
 	fs.Usage = func() {
 		out := fs.Output()
-		_, _ = fmt.Fprintln(out, "Usage: faultscope --path <source> [--format <json|markdown>] --output <file> [--from YYYY-MM-DD] [--to YYYY-MM-DD]")
+		_, _ = fmt.Fprintln(out, "Usage: faultscope --path <source> [--format <json|markdown>] --output <file> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tui]")
 		_, _ = fmt.Fprintln(out, "\nFlags:")
 		_, _ = fmt.Fprintln(out, "  -p, --path string     Log source: local .log/.txt file, glob pattern, or HTTP(S) URL (required)")
 		_, _ = fmt.Fprintln(out, "  -f, --format string   Report format: json or markdown (default \"markdown\")")
-		_, _ = fmt.Fprintln(out, "  -o, --output string   Output report file path (required)")
+		_, _ = fmt.Fprintln(out, "  -o, --output string   Output report file path (required unless --tui is set)")
 		_, _ = fmt.Fprintln(out, "      --from string     Start date in YYYY-MM-DD format (optional)")
 		_, _ = fmt.Fprintln(out, "      --to string       End date in YYYY-MM-DD format (optional)")
+		_, _ = fmt.Fprintln(out, "      --tui             Launch interactive TUI dashboard")
 		_, _ = fmt.Fprintln(out, "  -h, --help            Show this help message")
 	}
 

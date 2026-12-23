@@ -247,6 +247,62 @@ func TestValidate(t *testing.T) {
 			},
 			wantErr: nil,
 		},
+		{
+			name: "valid --tui without output or format",
+			cfg: config.Config{
+				Path: "./logs/access.log",
+				TUI:  true,
+			},
+			wantErr: nil,
+		},
+		{
+			name: "valid --tui with output and matching format",
+			cfg: config.Config{
+				Path:   "./logs/access.log",
+				Format: config.FormatJSON,
+				Output: filepath.Join(tmpDir, "tui-report.json"),
+				From:   "2025-03-01",
+				To:     "2025-03-05",
+				TUI:    true,
+			},
+			wantErr: nil,
+		},
+		{
+			name: "invalid --tui missing path",
+			cfg: config.Config{
+				TUI: true,
+			},
+			wantErr: config.ErrEmptyPath,
+		},
+		{
+			name: "invalid --tui bad date format",
+			cfg: config.Config{
+				Path: "./logs/access.log",
+				From: "2025/03/01",
+				TUI:  true,
+			},
+			wantErr: config.ErrInvalidDate,
+		},
+		{
+			name: "invalid --tui mismatched output extension",
+			cfg: config.Config{
+				Path:   "./logs/access.log",
+				Format: config.FormatJSON,
+				Output: filepath.Join(tmpDir, "report.md"),
+				TUI:    true,
+			},
+			wantErr: config.ErrExtensionMismatch,
+		},
+		{
+			name: "invalid --tui existing output file",
+			cfg: config.Config{
+				Path:   "./logs/access.log",
+				Format: config.FormatJSON,
+				Output: existingOutput,
+				TUI:    true,
+			},
+			wantErr: config.ErrOutputAlreadyExists,
+		},
 	}
 
 	for _, tc := range tests {
@@ -321,6 +377,37 @@ func TestParseArgs(t *testing.T) {
 				Path:   "./logs/access.log",
 				Format: config.DefaultFormat,
 				Output: "report.md",
+			},
+		},
+		{
+			name: "tui flag with path only",
+			args: []string{
+				"--tui",
+				"-p", "./logs/access.log",
+			},
+			wantCfg: config.Config{
+				Path:   "./logs/access.log",
+				Format: config.DefaultFormat,
+				TUI:    true,
+			},
+		},
+		{
+			name: "tui flag combined with output and date filters",
+			args: []string{
+				"--tui",
+				"-p", "./logs/access.log",
+				"-f", "json",
+				"-o", "report.json",
+				"--from", "2025-03-01",
+				"--to", "2025-03-05",
+			},
+			wantCfg: config.Config{
+				Path:   "./logs/access.log",
+				Format: "json",
+				Output: "report.json",
+				From:   "2025-03-01",
+				To:     "2025-03-05",
+				TUI:    true,
 			},
 		},
 		{

@@ -25,20 +25,23 @@ func Validate(cfg Config) error {
 		return ErrEmptyPath
 	}
 
-	if cfg.Format != FormatJSON && cfg.Format != FormatMarkdown {
-		return fmt.Errorf("%w: %q", ErrUnsupportedFormat, cfg.Format)
-	}
+	hasOutput := strings.TrimSpace(cfg.Output) != ""
+	if !cfg.TUI || hasOutput {
+		if cfg.Format != FormatJSON && cfg.Format != FormatMarkdown {
+			return fmt.Errorf("%w: %q", ErrUnsupportedFormat, cfg.Format)
+		}
 
-	if strings.TrimSpace(cfg.Output) == "" {
-		return ErrEmptyOutput
-	}
+		if !hasOutput {
+			return ErrEmptyOutput
+		}
 
-	if !hasMatchingExtension(cfg.Output, cfg.Format) {
-		return fmt.Errorf("%w: format %q cannot be written to %q", ErrExtensionMismatch, cfg.Format, cfg.Output)
-	}
+		if !hasMatchingExtension(cfg.Output, cfg.Format) {
+			return fmt.Errorf("%w: format %q cannot be written to %q", ErrExtensionMismatch, cfg.Format, cfg.Output)
+		}
 
-	if err := validateOutputPath(cfg.Output); err != nil {
-		return err
+		if err := validateOutputPath(cfg.Output); err != nil {
+			return err
+		}
 	}
 
 	if err := validateDateRange(cfg.From, cfg.To); err != nil {

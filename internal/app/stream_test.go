@@ -64,8 +64,6 @@ func TestConsumeStreamProcessesRecordsBeforeReadingMore(t *testing.T) {
 			[]byte(streamLine1 + "\n" + streamLine2 + "\n"),
 			[]byte(streamLine3 + "\n"),
 		},
-		// The second read must not happen until both records from the first chunk
-		// have reached the aggregator, and EOF must not be requested until the last.
 		expected: []int{0, 2, 3},
 		progress: func() int {
 			return agg.Result().TotalRequests
