@@ -46,10 +46,17 @@ type Aggregator struct {
 }
 
 func NewAggregator() *Aggregator {
+	return NewAggregatorWithLimit(DefaultTopResourcesLimit)
+}
+
+func NewAggregatorWithLimit(topLimit int) *Aggregator {
+	if topLimit <= 0 {
+		topLimit = DefaultTopResourcesLimit
+	}
 	return &Aggregator{
 		resourceCounts: make(map[string]int),
 		statusCounts:   make(map[int]int),
-		topLimit:       DefaultTopResourcesLimit,
+		topLimit:       topLimit,
 	}
 }
 

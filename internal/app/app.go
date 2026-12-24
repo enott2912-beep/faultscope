@@ -78,7 +78,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, launchTUI
 }
 
 func runInteractive(ctx context.Context, cfg config.Config, stderr io.Writer, launchTUI tuiRunner) int {
-	warnings := newWarningCollector(maxRetainedWarnings)
+	warnings := NewWarningCollector(maxRetainedWarnings)
 	result, err := Analyze(ctx, cfg, warnings)
 	warnings.Flush()
 	if err != nil {
@@ -115,7 +115,7 @@ func writeReport(cfg config.Config, result AnalysisResult) error {
 	return nil
 }
 
-func buildTUIData(cfg config.Config, result AnalysisResult, warnings warningSummary) tui.Data {
+func buildTUIData(cfg config.Config, result AnalysisResult, warnings WarningSummary) tui.Data {
 	resources := make([]tui.ResourceStat, 0, len(result.Stats.Resources))
 	for _, r := range result.Stats.Resources {
 		resources = append(resources, tui.ResourceStat{
@@ -150,15 +150,29 @@ func buildTUIData(cfg config.Config, result AnalysisResult, warnings warningSumm
 		Resources:     resources,
 		ResponseCodes: codes,
 		Warnings: tui.WarningSummary{
-			Total:     warnings.total,
-			Samples:   warnings.samples,
-			Truncated: warnings.truncated,
+			Total:     warnings.Total,
+			Samples:   warnings.Samples,
+			Truncated: warnings.Truncated,
 		},
 		ReportPath: reportPath,
 	}
 }
 
+type AnalyzeOptions struct {
+	TopResourcesLimit int
+	MaxSourceBytes    int64
+}
+
 func Analyze(ctx context.Context, cfg config.Config, warningOut io.Writer) (AnalysisResult, error) {
+	return AnalyzeWithOptions(ctx, cfg, warningOut, AnalyzeOptions{})
+}
+
+func AnalyzeWithOptions(
+	ctx context.Context,
+	cfg config.Config,
+	warningOut io.Writer,
+	opts AnalyzeOptions,
+) (AnalysisResult, error) {
 	if warningOut == nil {
 		warningOut = io.Discard
 	}
@@ -174,9 +188,12 @@ func Analyze(ctx context.Context, cfg config.Config, warningOut io.Writer) (Anal
 	}
 
 	agg := stats.NewAggregator()
+	if opts.TopResourcesLimit > 0 {
+		agg = stats.NewAggregatorWithLimit(opts.TopResourcesLimit)
+	}
 	sourceNames := make([]string, 0, len(sources))
 	for _, src := range sources {
-		if err := readSource(ctx, src, dateFilter, agg, warningOut); err != nil {
+		if err := readSourceWithLimit(ctx, src, dateFilter, agg, warningOut, opts.MaxSourceBytes); err != nil {
 			return AnalysisResult{}, fmt.Errorf("failed to read source %q: %w", src.Name(), err)
 		}
 		sourceNames = append(sourceNames, src.Name())
@@ -230,6 +247,17 @@ func readSource(
 	agg *stats.Aggregator,
 	warningOut io.Writer,
 ) (err error) {
+	return readSourceWithLimit(ctx, src, dateFilter, agg, warningOut, 0)
+}
+
+func readSourceWithLimit(
+	ctx context.Context,
+	src source.Source,
+	dateFilter filter.DateFilter,
+	agg *stats.Aggregator,
+	warningOut io.Writer,
+	maxBytes int64,
+) (err error) {
 	rc, err := src.Open(ctx)
 	if err != nil {
 		return err
@@ -241,7 +269,12 @@ func readSource(
 		}
 	}()
 
-	return consumeStream(ctx, rc, src.Name(), dateFilter, agg, warningOut)
+	var reader io.Reader = rc
+	if maxBytes > 0 {
+		reader = &sourceLimitReader{r: rc, max: maxBytes}
+	}
+
+	return consumeStream(ctx, reader, src.Name(), dateFilter, agg, warningOut)
 }
 
 func consumeStream(

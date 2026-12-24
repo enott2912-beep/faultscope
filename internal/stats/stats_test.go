@@ -292,3 +292,35 @@ func TestAggregatorResultIsIdempotentAndSupportsMoreAdds(t *testing.T) {
 		t.Fatalf("ResponseCodes = %+v, want %+v", third.ResponseCodes, wantCodes)
 	}
 }
+
+func TestAggregatorWithCustomLimit(t *testing.T) {
+	t.Parallel()
+
+	agg := stats.NewAggregatorWithLimit(2)
+	for i := range 5 {
+		agg.Add(parser.LogRecord{
+			Resource:     fmt.Sprintf("/r-%d", i),
+			Status:       200,
+			ResponseSize: 10,
+		})
+	}
+
+	got := agg.Result().Resources
+	if len(got) != 2 {
+		t.Fatalf("len(Resources) = %d, want 2", len(got))
+	}
+	if !slices.Equal(got, []stats.ResourceStat{
+		{Resource: "/r-0", Count: 1},
+		{Resource: "/r-1", Count: 1},
+	}) {
+		t.Fatalf("Resources = %+v, want [/r-0 /r-1]", got)
+	}
+
+	fallback := stats.NewAggregatorWithLimit(0)
+	for i := range 12 {
+		fallback.Add(parser.LogRecord{Resource: fmt.Sprintf("/r-%02d", i), Status: 200})
+	}
+	if got := len(fallback.Result().Resources); got != stats.DefaultTopResourcesLimit {
+		t.Fatalf("fallback limit resources = %d, want %d", got, stats.DefaultTopResourcesLimit)
+	}
+}

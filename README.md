@@ -16,7 +16,7 @@ A Go-based NGINX access log analysis and incident investigation toolkit with str
   <a href=".golangci.yml"><img src="https://img.shields.io/badge/golangci--lint-v2-4B32C3?style=for-the-badge&logo=go&logoColor=white" alt="golangci-lint v2" /></a>
   <a href="#testing--quality-checks"><img src="https://img.shields.io/badge/Tests-Race--Enabled-10B981?style=for-the-badge&logo=checkmarx&logoColor=white" alt="Race-enabled tests" /></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/Core-Stdlib--Only-38BDF8?style=for-the-badge" alt="Core stdlib only" /></a>
-  <a href="#planned-extension-mcp-integration"><img src="https://img.shields.io/badge/MCP-Planned-64748B?style=for-the-badge" alt="MCP Planned" /></a>
+  <a href="#mcp-integration"><img src="https://img.shields.io/badge/MCP-stdio-10B981?style=for-the-badge" alt="MCP stdio server" /></a>
 </p>
 
 <p>
@@ -27,6 +27,7 @@ A Go-based NGINX access log analysis and incident investigation toolkit with str
   <a href="#interactive-tui-dashboard">TUI Dashboard</a> •
   <a href="#example-logs--reports">Examples</a> •
   <a href="#design-decisions">Design Decisions</a> •
+  <a href="#mcp-integration">MCP</a> •
   <a href="#testing--quality-checks">Testing</a>
 </p>
 
@@ -44,13 +45,13 @@ A Go-based NGINX access log analysis and incident investigation toolkit with str
 - [x] **Safe report generation** — JSON (`.json`) and Markdown (`.md`) reports written with `O_CREATE | O_EXCL | O_WRONLY` so existing files are never overwritten.
 - [x] **Interactive TUI dashboard** — Bubble Tea v2 + Lip Gloss v2 terminal UI with 5 navigable sections, color-coded status bars, scrollable tables, and responsive layouts.
 - [x] **Comprehensive test suite** — unit, integration, streaming, race-enabled, and real-binary end-to-end tests.
-- [ ] **MCP server integration** — planned extension phase to expose log analysis tools to AI agents.
+- [x] **MCP server integration** — stdio Model Context Protocol server exposing log analysis tools to AI agents with path sandboxing and source-size limits.
 
 ---
 
 ## Architecture
 
-Presentation layers (`cmd/faultscope`, `internal/tui`, and the planned `internal/mcp` adapter) depend inward on application orchestration and core logic. The **`internal/tui` package has zero imports from any other `internal/*` package**, and all core packages remain **100% Go standard library**.
+Presentation layers (`cmd/faultscope`, `internal/tui`, and the `internal/mcp` adapter) depend inward on application orchestration and core logic. The **`internal/tui` package has zero imports from any other `internal/*` package**, and all core packages remain **100% Go standard library** (the MCP Go SDK is isolated to `internal/mcp`).
 
 ```mermaid
 flowchart TB
@@ -60,7 +61,7 @@ flowchart TB
 
     subgraph Adapters["Presentation Adapters"]
         TUI["internal/tui (Bubble Tea v2 + Lip Gloss v2)"]
-        MCP["internal/mcp (Planned)"]
+        MCP["internal/mcp (MCP Go SDK, stdio)"]
     end
 
     subgraph AppLayer["Application Orchestration"]
@@ -80,7 +81,7 @@ flowchart TB
     CMD --> APP
     APP --> WARN
     APP --> TUI
-    MCP -. "planned reuse" .-> APP
+    MCP --> APP
     APP --> CFG
     APP --> SRC
     APP --> PRS
@@ -155,7 +156,7 @@ flowchart LR
     D4 --> D5["Day 5: Reports & Exit Codes ✓"]
     D5 --> D6["Day 6: QA & E2E Tests ✓"]
     D6 --> D7["Day 7: TUI & Docs ✓"]
-    D7 --> MCP["Extension: MCP Server (planned)"]
+    D7 --> MCP["Extension: MCP Server ✓"]
 ```
 
 ---
@@ -225,6 +226,53 @@ go install github.com/enott2912-beep/faultscope/cmd/faultscope@latest
 
 # Save a report AND open the interactive TUI dashboard from the same analysis pass
 ./bin/faultscope --tui -p testdata/sample.log -f json -o report.json --from 2025-03-01 --to 2025-03-09
+
+# Start the MCP server over stdio (for AI agents)
+./bin/faultscope mcp --allow-root .
+```
+
+## MCP Integration
+
+FaultScope ships a Model Context Protocol server over stdio:
+
+```sh
+./bin/faultscope mcp --allow-root . [--timeout 60s] [--max-source-bytes 104857600]
+```
+
+- Local file and glob sources are restricted to `--allow-root` directories (default: current working directory); symlink escapes are rejected after `EvalSymlinks`.
+- `--timeout` bounds each tool call, and `--max-source-bytes` caps bytes read per source.
+- All tools are read-only and reuse the same `app.Analyze` pipeline as the CLI and TUI; malformed lines are reported as bounded warnings, not failures.
+
+| Tool | Purpose |
+|---|---|
+| `analyze_logs` | Analyze file/glob/HTTP(S) sources; returns sources, date filters, total requests, response-size stats, top resources, status codes, and warnings |
+| `get_top_resources` | Return top resources with configurable `limit` (1–100) and deterministic tie-breaking |
+| `analyze_status_codes` | Return exact HTTP code counts and grouped `1xx`–`5xx` class totals |
+| `inspect_log_sources` | Resolve a file, glob, or URL into concrete sources and validate access without reading logs |
+| `render_report` | Render a JSON or Markdown report as text without writing files |
+
+Example MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "faultscope": {
+      "command": "/absolute/path/to/faultscope",
+      "args": ["mcp", "--allow-root", "/absolute/path/to/logs"]
+    }
+  }
+}
+```
+
+Example tool arguments:
+
+```json
+{
+  "path": "testdata/sample.log",
+  "from": "2025-03-01",
+  "to": "2025-03-09",
+  "top_n": 5
+}
 ```
 
 ---
@@ -410,6 +458,7 @@ Launch with `--tui`. All screenshots below are vector SVG renders captured direc
 | **Alt-screen safety** | Bounded `warningCollector` (max 100 retained samples) in `--tui` mode | Prevents malformed-record warnings from corrupting terminal output while capping memory on noisy logs |
 | **Minimal dependencies** | Third-party deps (`bubbletea/v2`, `lipgloss/v2`) isolated to `internal/tui` | Core CLI pipeline stays 100% Go standard library |
 | **Predictable exit codes** | `0` ok · `1` internal · `2` usage/source error | Script- and CI-friendly contract verified by real-binary E2E tests |
+| **MCP isolation & safety** | `internal/mcp` adapter + MCP Go SDK; stdio only; read-only tools | Keeps AI integration out of core packages; enforces allowed roots, source-size caps, and per-call timeouts |
 
 ---
 
@@ -431,7 +480,7 @@ make check
 | `make test-race` | `go test -race ./...` | Run all tests with race detector |
 | `make check` | `fmt-check vet lint test-race` | Full quality gate |
 
-End-to-end tests in [`e2e/cli_test.go`](e2e/cli_test.go) compile and execute the real binary via `os/exec` to verify exit codes, warning streams, HTTP 404/interrupt handling, report validity, non-overwrite protection, and `--tui` validation rules.
+End-to-end tests in [`e2e/cli_test.go`](e2e/cli_test.go) compile and execute the real binary via `os/exec` to verify exit codes, warning streams, HTTP 404/interrupt handling, report validity, non-overwrite protection, and `--tui` validation rules. [`e2e/mcp_test.go`](e2e/mcp_test.go) starts the real `faultscope mcp` stdio server and exercises MCP tool calls, path restrictions, and help/usage errors through the official SDK client.
 
 ---
 
@@ -450,7 +499,8 @@ faultscope/
 │   ├── filter/                  # Inclusive UTC date-range filter
 │   ├── stats/                   # Deterministic stats, big.Rat mean, nearest-rank p95
 │   ├── report/                  # JSON/Markdown renderers & atomic O_EXCL writer
-│   └── tui/                     # Decoupled Bubble Tea v2 + Lip Gloss v2 dashboard
+│   ├── tui/                     # Decoupled Bubble Tea v2 + Lip Gloss v2 dashboard
+│   └── mcp/                     # stdio MCP server, tool handlers, path policy
 ├── e2e/
 │   └── cli_test.go              # Real-binary end-to-end tests
 ├── docs/
@@ -465,16 +515,12 @@ faultscope/
 
 ---
 
-## Planned Extension: MCP Integration
+## MCP Security Notes
 
-The next planned phase exposes FaultScope's existing core analysis services to AI agents via the Model Context Protocol (`internal/mcp`):
-
-| Tool | Purpose |
-|---|---|
-| `analyze_logs` | Analyze selected log sources |
-| `get_top_resources` | Retrieve the most requested resources |
-| `analyze_status_codes` | Inspect HTTP response code distribution |
-| `inspect_log_sources` | Inspect supported input sources |
+- Local sources (files and globs) must resolve inside an allowed root; `..` traversal, out-of-root globs, and symlinks pointing outside roots are rejected with tool errors.
+- HTTP(S) sources are supported with the same timeout and byte limits as local sources.
+- The server never writes reports or modifies files; use the CLI for `O_CREATE | O_EXCL` report files.
+- Protocol traffic uses `stdout`; diagnostics go to `stderr`, so MCP clients can parse the stream safely.
 
 ---
 

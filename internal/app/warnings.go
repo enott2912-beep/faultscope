@@ -7,26 +7,26 @@ import (
 
 const maxRetainedWarnings = 100
 
-type warningSummary struct {
-	total     int
-	samples   []string
-	truncated bool
+type WarningSummary struct {
+	Total     int
+	Samples   []string
+	Truncated bool
 }
 
-type warningCollector struct {
+type WarningCollector struct {
 	limit   int
 	pending bytes.Buffer
-	summary warningSummary
+	summary WarningSummary
 }
 
-func newWarningCollector(limit int) *warningCollector {
+func NewWarningCollector(limit int) *WarningCollector {
 	if limit <= 0 {
 		limit = maxRetainedWarnings
 	}
-	return &warningCollector{limit: limit}
+	return &WarningCollector{limit: limit}
 }
 
-func (c *warningCollector) Write(p []byte) (int, error) {
+func (c *WarningCollector) Write(p []byte) (int, error) {
 	c.pending.Write(p)
 	for {
 		data := c.pending.Bytes()
@@ -41,7 +41,7 @@ func (c *warningCollector) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (c *warningCollector) Flush() {
+func (c *WarningCollector) Flush() {
 	if c.pending.Len() == 0 {
 		return
 	}
@@ -50,25 +50,25 @@ func (c *warningCollector) Flush() {
 	c.record(line)
 }
 
-func (c *warningCollector) record(line string) {
+func (c *WarningCollector) record(line string) {
 	if strings.TrimSpace(line) == "" {
 		return
 	}
-	c.summary.total++
-	if len(c.summary.samples) < c.limit {
-		c.summary.samples = append(c.summary.samples, line)
+	c.summary.Total++
+	if len(c.summary.Samples) < c.limit {
+		c.summary.Samples = append(c.summary.Samples, line)
 		return
 	}
-	c.summary.truncated = true
+	c.summary.Truncated = true
 }
 
-func (c *warningCollector) Summary() warningSummary {
-	out := warningSummary{
-		total:     c.summary.total,
-		truncated: c.summary.truncated,
+func (c *WarningCollector) Summary() WarningSummary {
+	out := WarningSummary{
+		Total:     c.summary.Total,
+		Truncated: c.summary.Truncated,
 	}
-	if len(c.summary.samples) > 0 {
-		out.samples = append([]string(nil), c.summary.samples...)
+	if len(c.summary.Samples) > 0 {
+		out.Samples = append([]string(nil), c.summary.Samples...)
 	}
 	return out
 }

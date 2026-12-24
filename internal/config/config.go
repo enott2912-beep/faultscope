@@ -60,6 +60,8 @@ func ParseArgs(args []string, usageOut io.Writer) (Config, error) {
 		_, _ = fmt.Fprintln(out, "      --to string       End date in YYYY-MM-DD format (optional)")
 		_, _ = fmt.Fprintln(out, "      --tui             Launch interactive TUI dashboard")
 		_, _ = fmt.Fprintln(out, "  -h, --help            Show this help message")
+		_, _ = fmt.Fprintln(out, "\nSubcommands:")
+		_, _ = fmt.Fprintln(out, "  mcp                   Start the Model Context Protocol server over stdio")
 	}
 
 	if err := fs.Parse(args); err != nil {
