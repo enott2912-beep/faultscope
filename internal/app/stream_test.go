@@ -71,7 +71,7 @@ func TestConsumeStreamProcessesRecordsBeforeReadingMore(t *testing.T) {
 	}
 
 	var warnings bytes.Buffer
-	err := consumeStream(reader, "stream.log", filter.DateFilter{}, agg, &warnings)
+	err := consumeStream(context.Background(), reader, "stream.log", filter.DateFilter{}, agg, &warnings)
 	if err != nil {
 		t.Fatalf("consumeStream() unexpected error: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestConsumeStreamHandlesFragmentedInput(t *testing.T) {
 	agg := stats.NewAggregator()
 
 	var warnings bytes.Buffer
-	err := consumeStream(iotest.OneByteReader(bytes.NewReader(data)), "fragmented.log", filter.DateFilter{}, agg, &warnings)
+	err := consumeStream(context.Background(), iotest.OneByteReader(bytes.NewReader(data)), "fragmented.log", filter.DateFilter{}, agg, &warnings)
 	if err != nil {
 		t.Fatalf("consumeStream() unexpected error: %v", err)
 	}
@@ -115,6 +115,43 @@ func TestConsumeStreamHandlesFragmentedInput(t *testing.T) {
 	}
 	if got.ResponseSize.Average != 277 {
 		t.Errorf("Average = %v, want 277", got.ResponseSize.Average)
+	}
+}
+
+type cancelOnReadReader struct {
+	data   []byte
+	cancel context.CancelFunc
+}
+
+func (r *cancelOnReadReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	r.cancel()
+	return n, nil
+}
+
+func TestConsumeStreamStopsOnContextCancellation(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	reader := &cancelOnReadReader{
+		data:   []byte(streamLine1 + "\n" + streamLine2 + "\n"),
+		cancel: cancel,
+	}
+	agg := stats.NewAggregator()
+
+	var warnings bytes.Buffer
+	err := consumeStream(ctx, reader, "canceled.log", filter.DateFilter{}, agg, &warnings)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("consumeStream() error = %v, want %v", err, context.Canceled)
+	}
+	if got := agg.Result().TotalRequests; got != 0 {
+		t.Errorf("TotalRequests = %d, want 0", got)
 	}
 }
 
@@ -143,7 +180,7 @@ func TestConsumeStreamPropagatesReadErrorAfterProcessingPrefix(t *testing.T) {
 	agg := stats.NewAggregator()
 
 	var warnings bytes.Buffer
-	err := consumeStream(reader, "broken.log", filter.DateFilter{}, agg, &warnings)
+	err := consumeStream(context.Background(), reader, "broken.log", filter.DateFilter{}, agg, &warnings)
 	if !errors.Is(err, readErr) {
 		t.Fatalf("consumeStream() error = %v, want %v", err, readErr)
 	}

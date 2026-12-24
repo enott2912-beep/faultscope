@@ -41,7 +41,7 @@ A Go-based NGINX access log analysis and incident investigation toolkit with str
 - [x] **Resilient malformed-record handling** — skips invalid lines, emits structured warnings (to `stderr` in CLI mode or a bounded collector in TUI mode), and keeps analyzing.
 - [x] **Inclusive UTC date filtering** — supports `--from`, `--to`, both, or neither with `[from 00:00:00Z, to+1 00:00:00Z)` semantics.
 - [x] **Deterministic statistics engine** — total requests, sorted HTTP status distribution, top 10 resources with lexicographical tie-breaking, exact `big.Int`/`big.Rat` mean, max, and nearest-rank `p95`.
-- [x] **Safe report generation** — JSON (`.json`) and Markdown (`.md`) reports written atomically with `O_CREATE | O_EXCL | O_WRONLY` so existing files are never overwritten.
+- [x] **Safe report generation** — JSON (`.json`) and Markdown (`.md`) reports written with `O_CREATE | O_EXCL | O_WRONLY` so existing files are never overwritten.
 - [x] **Interactive TUI dashboard** — Bubble Tea v2 + Lip Gloss v2 terminal UI with 5 navigable sections, color-coded status bars, scrollable tables, and responsive layouts.
 - [x] **Comprehensive test suite** — unit, integration, streaming, race-enabled, and real-binary end-to-end tests.
 - [ ] **MCP server integration** — planned extension phase to expose log analysis tools to AI agents.
@@ -405,7 +405,7 @@ Launch with `--tui`. All screenshots below are vector SVG renders captured direc
 | **Date boundaries** | Inclusive UTC range `[from 00:00:00Z, to+1 00:00:00Z)` | Handles timestamps with timezone offsets unambiguously and makes single-day queries (`--from D --to D`) exact |
 | **Mean & P95 accuracy** | `big.Int`/`big.Rat` mean; nearest-rank `(19*N + 19) / 20` | Eliminates integer overflow on huge cumulative byte totals and avoids floating-point rounding drift in percentile indexing |
 | **Determinism** | Explicit sorting + lexicographical resource tie-breaking | Guarantees byte-identical JSON and Markdown output across runs regardless of Go map iteration order |
-| **Safe report writes** | `os.OpenFile(..., O_CREATE\|O_EXCL\|O_WRONLY, 0o644)` | Atomically prevents overwriting existing reports and removes partial files on write/close failure |
+| **Safe report writes** | `os.OpenFile(..., O_CREATE\|O_EXCL\|O_WRONLY, 0o644)` | Prevents overwriting existing reports and removes partial files on write/close failure |
 | **TUI decoupling** | `internal/tui` defines its own DTOs and imports zero other `internal/*` packages | Keeps presentation fully independent from parsing, filtering, source resolution, and aggregation |
 | **Alt-screen safety** | Bounded `warningCollector` (max 100 retained samples) in `--tui` mode | Prevents malformed-record warnings from corrupting terminal output while capping memory on noisy logs |
 | **Minimal dependencies** | Third-party deps (`bubbletea/v2`, `lipgloss/v2`) isolated to `internal/tui` | Core CLI pipeline stays 100% Go standard library |

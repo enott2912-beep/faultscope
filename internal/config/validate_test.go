@@ -248,10 +248,11 @@ func TestValidate(t *testing.T) {
 			wantErr: nil,
 		},
 		{
-			name: "valid --tui without output or format",
+			name: "valid --tui without output",
 			cfg: config.Config{
-				Path: "./logs/access.log",
-				TUI:  true,
+				Path:   "./logs/access.log",
+				Format: config.FormatMarkdown,
+				TUI:    true,
 			},
 			wantErr: nil,
 		},
@@ -275,11 +276,31 @@ func TestValidate(t *testing.T) {
 			wantErr: config.ErrEmptyPath,
 		},
 		{
+			name: "invalid --tui unsupported format without output",
+			cfg: config.Config{
+				Path:   "./logs/access.log",
+				Format: "xml",
+				TUI:    true,
+			},
+			wantErr: config.ErrUnsupportedFormat,
+		},
+		{
+			name: "valid --tui whitespace-only output treated as absent",
+			cfg: config.Config{
+				Path:   "./logs/access.log",
+				Format: config.FormatMarkdown,
+				Output: "   ",
+				TUI:    true,
+			},
+			wantErr: nil,
+		},
+		{
 			name: "invalid --tui bad date format",
 			cfg: config.Config{
-				Path: "./logs/access.log",
-				From: "2025/03/01",
-				TUI:  true,
+				Path:   "./logs/access.log",
+				Format: config.FormatMarkdown,
+				From:   "2025/03/01",
+				TUI:    true,
 			},
 			wantErr: config.ErrInvalidDate,
 		},

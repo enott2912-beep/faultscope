@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -122,12 +123,26 @@ func containsControl(s string) bool {
 }
 
 func Parse(r io.Reader, handle func(LogRecord) error, warn func(line int, err error)) error {
+	return ParseContext(context.Background(), r, handle, warn)
+}
+
+func ParseContext(ctx context.Context, r io.Reader, handle func(LogRecord) error, warn func(line int, err error)) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	reader := bufio.NewReader(r)
 	lineNumber := 0
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("parse log stream: %w", err)
+		}
+
 		line, readErr := reader.ReadString('\n')
 		if len(line) > 0 {
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("parse log stream: %w", err)
+			}
 			lineNumber++
 			line = strings.TrimSuffix(line, "\n")
 			line = strings.TrimSuffix(line, "\r")
@@ -146,6 +161,9 @@ func Parse(r io.Reader, handle func(LogRecord) error, warn func(line int, err er
 
 		if readErr != nil {
 			if errors.Is(readErr, io.EOF) {
+				if err := ctx.Err(); err != nil {
+					return fmt.Errorf("parse log stream: %w", err)
+				}
 				return nil
 			}
 			return fmt.Errorf("read log stream after line %d: %w", lineNumber, readErr)

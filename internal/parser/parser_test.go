@@ -1,6 +1,7 @@
 package parser_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/netip"
@@ -381,6 +382,26 @@ func TestParseReturnsReaderError(t *testing.T) {
 	}, nil)
 	if !errors.Is(err, readErr) {
 		t.Fatalf("Parse() error = %v, want %v", err, readErr)
+	}
+	if parsed != 1 {
+		t.Fatalf("parsed records = %d, want 1", parsed)
+	}
+}
+
+func TestParseContextStopsWhenCanceled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	parsed := 0
+	err := parser.ParseContext(ctx, strings.NewReader(validLine1+"\n"+validLine2+"\n"), func(parser.LogRecord) error {
+		parsed++
+		cancel()
+		return nil
+	}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ParseContext() error = %v, want %v", err, context.Canceled)
 	}
 	if parsed != 1 {
 		t.Fatalf("parsed records = %d, want 1", parsed)

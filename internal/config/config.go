@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 )
 
 const (
@@ -23,6 +24,10 @@ type Config struct {
 	From   string
 	To     string
 	TUI    bool
+}
+
+func (c Config) HasOutput() bool {
+	return strings.TrimSpace(c.Output) != ""
 }
 
 func ParseArgs(args []string, usageOut io.Writer) (Config, error) {

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -104,6 +105,115 @@ func TestModelNavigation(t *testing.T) {
 		if m.cursor != 0 || m.offset != 0 {
 			t.Fatalf("after %q: cursor/offset not reset (%d, %d)", step.key, m.cursor, m.offset)
 		}
+	}
+}
+
+func pressKeyMsg(m Model, msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	updated, cmd := m.Update(msg)
+	return updated.(Model), cmd
+}
+
+func TestModelShortcutsWithCyrillicLayout(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		key  tea.Key
+	}{
+		{name: "classic cyrillic", key: tea.Key{Code: 'й', Text: "й"}},
+		{name: "base code layout", key: tea.Key{Code: 'й', Text: "й", BaseCode: 'q'}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			m := NewModel(sampleData())
+			_, cmd := pressKeyMsg(m, tea.KeyPressMsg(tc.key))
+			if cmd == nil {
+				t.Fatal("expected quit command")
+			}
+			if _, ok := cmd().(tea.QuitMsg); !ok {
+				t.Fatalf("quit command returned %T, want tea.QuitMsg", cmd())
+			}
+		})
+	}
+
+	m := NewModel(sampleData())
+	m, _ = pressKey(m, "3")
+	m, _ = pressKeyMsg(m, tea.KeyPressMsg(tea.Key{Code: 'о', Text: "о"}))
+	if m.cursor != 1 {
+		t.Fatalf("after cyrillic j: cursor = %d, want 1", m.cursor)
+	}
+	m, _ = pressKeyMsg(m, tea.KeyPressMsg(tea.Key{Code: 'л', Text: "л"}))
+	if m.cursor != 0 {
+		t.Fatalf("after cyrillic k: cursor = %d, want 0", m.cursor)
+	}
+	m, _ = pressKeyMsg(m, tea.KeyPressMsg(tea.Key{Code: 'р', Text: "р"}))
+	if m.section != SectionStatusCodes {
+		t.Fatalf("after cyrillic h: section = %v, want %v", m.section, SectionStatusCodes)
+	}
+	m, _ = pressKeyMsg(m, tea.KeyPressMsg(tea.Key{Code: 'д', Text: "д"}))
+	if m.section != SectionResources {
+		t.Fatalf("after cyrillic l: section = %v, want %v", m.section, SectionResources)
+	}
+	m, _ = pressKeyMsg(m, tea.KeyPressMsg(tea.Key{Code: 'П', Text: "П", BaseCode: 'g', Mod: tea.ModShift}))
+	if m.cursor != len(m.data.Resources)-1 {
+		t.Fatalf("after shifted base-code G: cursor = %d, want %d", m.cursor, len(m.data.Resources)-1)
+	}
+	m, _ = pressKeyMsg(m, tea.KeyPressMsg(tea.Key{Code: 'п', Text: "п"}))
+	if m.cursor != 0 {
+		t.Fatalf("after cyrillic g: cursor = %d, want 0", m.cursor)
+	}
+}
+
+func TestModelHelpToggleKeepsCursorVisible(t *testing.T) {
+	t.Parallel()
+
+	data := sampleData()
+	data.Resources = make([]ResourceStat, 20)
+	for i := range data.Resources {
+		data.Resources[i] = ResourceStat{Resource: fmt.Sprintf("/resource-%02d", i), Count: 1}
+	}
+
+	m := NewModel(data)
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	m = updated.(Model)
+	m, _ = pressKey(m, "3")
+	for range 14 {
+		m, _ = pressKey(m, "j")
+	}
+	if m.cursor != 14 || m.offset != 5 {
+		t.Fatalf("initial scroll = (%d, %d), want (14, 5)", m.cursor, m.offset)
+	}
+
+	m, _ = pressKey(m, "?")
+	if m.offset != 10 {
+		t.Fatalf("after opening help: offset = %d, want 10", m.offset)
+	}
+	m, _ = pressKey(m, "esc")
+	if m.offset != 10 {
+		t.Fatalf("after closing help: offset = %d, want 10", m.offset)
+	}
+
+	m, _ = pressKey(m, "G")
+	m, _ = pressKey(m, "?")
+	if m.offset != 15 {
+		t.Fatalf("after opening help at bottom: offset = %d, want 15", m.offset)
+	}
+	m, _ = pressKey(m, "esc")
+	if m.offset != 10 {
+		t.Fatalf("after closing help at bottom: offset = %d, want 10", m.offset)
+	}
+}
+
+func TestModelWarningBadgeGrammar(t *testing.T) {
+	t.Parallel()
+
+	data := sampleData()
+	data.Warnings.Total = 1
+	data.Warnings.Samples = []string{"warning: single"}
+	content := NewModel(data).View().Content
+	if !strings.Contains(content, "1 warning") || strings.Contains(content, "1 warnings") {
+		t.Fatalf("expected singular warning badge, got:\n%s", content)
 	}
 }
 

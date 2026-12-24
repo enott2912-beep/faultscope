@@ -63,7 +63,11 @@ func (m Model) renderHeader(width int) string {
 
 	var warnBadge string
 	if m.data.Warnings.Total > 0 {
-		warnBadge = m.styles.warnBadge.Render(fmt.Sprintf("%d warnings", m.data.Warnings.Total))
+		label := fmt.Sprintf("%d warnings", m.data.Warnings.Total)
+		if m.data.Warnings.Total == 1 {
+			label = "1 warning"
+		}
+		warnBadge = m.styles.warnBadge.Render(label)
 	} else {
 		warnBadge = lipgloss.NewStyle().
 			Foreground(m.styles.color2xx).

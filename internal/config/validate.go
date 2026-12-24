@@ -25,16 +25,15 @@ func Validate(cfg Config) error {
 		return ErrEmptyPath
 	}
 
-	hasOutput := strings.TrimSpace(cfg.Output) != ""
-	if !cfg.TUI || hasOutput {
-		if cfg.Format != FormatJSON && cfg.Format != FormatMarkdown {
-			return fmt.Errorf("%w: %q", ErrUnsupportedFormat, cfg.Format)
-		}
+	if cfg.Format != FormatJSON && cfg.Format != FormatMarkdown {
+		return fmt.Errorf("%w: %q", ErrUnsupportedFormat, cfg.Format)
+	}
 
-		if !hasOutput {
-			return ErrEmptyOutput
-		}
-
+	hasOutput := cfg.HasOutput()
+	if !hasOutput && !cfg.TUI {
+		return ErrEmptyOutput
+	}
+	if hasOutput {
 		if !hasMatchingExtension(cfg.Output, cfg.Format) {
 			return fmt.Errorf("%w: format %q cannot be written to %q", ErrExtensionMismatch, cfg.Format, cfg.Output)
 		}

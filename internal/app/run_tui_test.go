@@ -93,6 +93,28 @@ func TestRunTUIMode(t *testing.T) {
 		}
 	})
 
+	t.Run("treats whitespace-only output as absent", func(t *testing.T) {
+		t.Parallel()
+
+		var stdout, stderr bytes.Buffer
+		var gotData tui.Data
+
+		code := run(context.Background(), []string{
+			"--tui",
+			"-p", logPath,
+			"-o", "   ",
+		}, &stdout, &stderr, func(_ context.Context, data tui.Data) error {
+			gotData = data
+			return nil
+		})
+		if code != ExitOK {
+			t.Fatalf("code = %d, want %d (stderr: %s)", code, ExitOK, stderr.String())
+		}
+		if gotData.ReportPath != "" {
+			t.Fatalf("ReportPath = %q, want empty", gotData.ReportPath)
+		}
+	})
+
 	t.Run("returns exit 2 without launching TUI on source error", func(t *testing.T) {
 		t.Parallel()
 

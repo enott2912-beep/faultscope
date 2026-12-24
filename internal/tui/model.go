@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -80,22 +81,57 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
-		return m.handleKey(msg.String())
+		return m.handleKey(msg)
 	}
 
 	return m, nil
 }
 
-func (m Model) handleKey(key string) (tea.Model, tea.Cmd) {
+var layoutKeyAliases = map[rune]string{
+	'й': "q", 'Й': "Q",
+	'р': "h", 'Р': "H",
+	'о': "j", 'О': "J",
+	'л': "k", 'Л': "K",
+	'д': "l", 'Д': "L",
+	'п': "g", 'П': "G",
+}
+
+func canonicalKey(msg tea.KeyPressMsg) string {
+	k := msg.Key()
+	if k.Mod&^tea.ModShift != 0 {
+		return msg.String()
+	}
+
+	code := k.Code
+	if k.BaseCode != 0 && (code > unicode.MaxASCII || !unicode.IsPrint(code)) {
+		code = k.BaseCode
+	}
+	if alias, ok := layoutKeyAliases[code]; ok {
+		return alias
+	}
+	if code != k.Code && ((code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z')) {
+		if k.Mod.Contains(tea.ModShift) || unicode.IsUpper(k.Code) {
+			return string(unicode.ToUpper(code))
+		}
+		return string(unicode.ToLower(code))
+	}
+
+	return msg.String()
+}
+
+func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	key := canonicalKey(msg)
 	switch key {
-	case "q", "ctrl+c":
+	case "q", "Q", "ctrl+c":
 		return m, tea.Quit
 	case "?":
 		m.showHelp = !m.showHelp
+		m.clampScroll()
 		return m, nil
 	case "esc":
 		if m.showHelp {
 			m.showHelp = false
+			m.clampScroll()
 		}
 		return m, nil
 	case "tab", "right", "l":

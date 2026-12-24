@@ -86,7 +86,7 @@ func runInteractive(ctx context.Context, cfg config.Config, stderr io.Writer, la
 		return classifyError(err)
 	}
 
-	if cfg.Output != "" {
+	if cfg.HasOutput() {
 		if err := writeReport(cfg, result); err != nil {
 			_, _ = fmt.Fprintln(stderr, err)
 			return classifyError(err)
@@ -132,6 +132,11 @@ func buildTUIData(cfg config.Config, result AnalysisResult, warnings warningSumm
 		})
 	}
 
+	reportPath := ""
+	if cfg.HasOutput() {
+		reportPath = cfg.Output
+	}
+
 	return tui.Data{
 		Sources:       append([]string{}, result.Sources...),
 		From:          cfg.From,
@@ -149,7 +154,7 @@ func buildTUIData(cfg config.Config, result AnalysisResult, warnings warningSumm
 			Samples:   warnings.samples,
 			Truncated: warnings.truncated,
 		},
-		ReportPath: cfg.Output,
+		ReportPath: reportPath,
 	}
 }
 
@@ -236,10 +241,11 @@ func readSource(
 		}
 	}()
 
-	return consumeStream(rc, src.Name(), dateFilter, agg, warningOut)
+	return consumeStream(ctx, rc, src.Name(), dateFilter, agg, warningOut)
 }
 
 func consumeStream(
+	ctx context.Context,
 	r io.Reader,
 	sourceName string,
 	dateFilter filter.DateFilter,
@@ -250,7 +256,8 @@ func consumeStream(
 		warningOut = io.Discard
 	}
 
-	return parser.Parse(
+	return parser.ParseContext(
+		ctx,
 		r,
 		func(record parser.LogRecord) error {
 			if dateFilter.Match(record.Timestamp) {
