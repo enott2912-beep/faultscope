@@ -141,21 +141,14 @@ func (s *service) analyze(
 	if _, err := filter.NewDateRange(from, to); err != nil {
 		return analysisOutcome{}, fmt.Errorf("invalid date filter: %w", err)
 	}
-	if err := s.policy.validateSpec(rawPath); err != nil {
-		return analysisOutcome{}, err
-	}
-
-	sources, err := source.Resolve(rawPath)
+	sources, err := s.policy.Resolve(rawPath)
 	if err != nil {
-		return analysisOutcome{}, fmt.Errorf("failed to resolve log source: %w", err)
-	}
-	if err := s.policy.checkResolved(sources); err != nil {
 		return analysisOutcome{}, err
 	}
 
 	cfg := config.Config{Path: rawPath, From: from, To: to}
 	warnings := app.NewWarningCollector(warningSampleLimit)
-	result, err := app.AnalyzeWithOptions(ctx, cfg, warnings, app.AnalyzeOptions{
+	result, err := app.AnalyzeSources(ctx, sources, cfg, warnings, app.AnalyzeOptions{
 		TopResourcesLimit: topN,
 		MaxSourceBytes:    s.maxSourceBytes,
 	})
@@ -257,31 +250,18 @@ func (s *service) handleInspectLogSources(
 	if strings.TrimSpace(input.Path) == "" {
 		return nil, InspectLogSourcesOutput{}, errors.New("path is required")
 	}
-	if err := s.policy.validateSpec(input.Path); err != nil {
-		return nil, InspectLogSourcesOutput{}, err
-	}
-
-	sources, err := source.Resolve(input.Path)
+	sources, err := s.policy.Resolve(input.Path)
 	if err != nil {
-		return nil, InspectLogSourcesOutput{}, fmt.Errorf("failed to resolve log source: %w", err)
-	}
-	if err := s.policy.checkResolved(sources); err != nil {
 		return nil, InspectLogSourcesOutput{}, err
 	}
 
-	kind := "file"
-	_, isHTTP := extractURIScheme(input.Path)
-	if isHTTP {
-		kind = "http"
-	} else if hasGlobMeta(input.Path) {
-		kind = "glob"
-	}
+	kind := source.Kind(input.Path)
 
 	infos := make([]SourceInfo, 0, len(sources))
 	for _, src := range sources {
 		name := src.Name()
 		sourceType := "file"
-		if scheme, ok := extractURIScheme(name); ok && (scheme == "http" || scheme == "https") {
+		if scheme, ok := source.ExtractURIScheme(name); ok && (scheme == "http" || scheme == "https") {
 			sourceType = "http"
 		} else {
 			rc, err := src.Open(ctx)

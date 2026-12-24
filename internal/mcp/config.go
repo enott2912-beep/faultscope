@@ -15,9 +15,11 @@ const (
 )
 
 type Config struct {
-	AllowedRoots   []string
-	Timeout        time.Duration
-	MaxSourceBytes int64
+	AllowedRoots      []string
+	Timeout           time.Duration
+	MaxSourceBytes    int64
+	AllowHTTP         bool
+	AllowPrivateHosts bool
 }
 
 type stringList []string
@@ -47,10 +49,12 @@ func ParseArgs(args []string, usageOut io.Writer) (Config, error) {
 	fs.Var(&roots, "allow-root", "Directory allowed as a log source root (repeatable; default: current directory)")
 	fs.DurationVar(&cfg.Timeout, "timeout", defaultTimeout, "Maximum duration for a single tool call")
 	fs.Int64Var(&cfg.MaxSourceBytes, "max-source-bytes", defaultMaxSourceBytes, "Maximum bytes read from a single log source")
+	fs.BoolVar(&cfg.AllowHTTP, "allow-http", false, "Allow HTTP(S) log sources that resolve to public addresses")
+	fs.BoolVar(&cfg.AllowPrivateHosts, "allow-private-hosts", false, "Allow loopback and private-network HTTP(S) hosts (requires --allow-http)")
 
 	fs.Usage = func() {
 		out := fs.Output()
-		_, _ = fmt.Fprintln(out, "Usage: faultscope mcp [--allow-root <dir>]... [--timeout <duration>] [--max-source-bytes <bytes>]")
+		_, _ = fmt.Fprintln(out, "Usage: faultscope mcp [--allow-root <dir>]... [--timeout <duration>] [--max-source-bytes <bytes>] [--allow-http] [--allow-private-hosts]")
 		_, _ = fmt.Fprintln(out, "\nStart a Model Context Protocol server over stdio.")
 		_, _ = fmt.Fprintln(out, "\nFlags:")
 		fs.PrintDefaults()
@@ -75,6 +79,9 @@ func ParseArgs(args []string, usageOut io.Writer) (Config, error) {
 	}
 	if cfg.MaxSourceBytes <= 0 {
 		return Config{}, errors.New("max-source-bytes must be positive")
+	}
+	if cfg.AllowPrivateHosts && !cfg.AllowHTTP {
+		return Config{}, errors.New("allow-private-hosts requires allow-http")
 	}
 
 	cfg.AllowedRoots = []string(roots)

@@ -18,7 +18,7 @@ const serverInstructions = `FaultScope analyzes NGINX combined access logs. ` +
 	`Local paths must stay inside the configured allowed roots.`
 
 func NewServer(cfg Config) (*sdk.Server, error) {
-	policy, err := newPathPolicy(cfg.AllowedRoots)
+	policy, err := newPathPolicy(cfg.AllowedRoots, cfg.AllowHTTP, cfg.AllowPrivateHosts)
 	if err != nil {
 		return nil, err
 	}

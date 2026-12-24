@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -329,7 +331,11 @@ func TestInspectLogSourcesAndRenderReport(t *testing.T) {
 		t.Errorf("Sources[0] = %+v, want %s", inspectOut.Sources[0], logA)
 	}
 
-	httpOut, res := callTool[mcp.InspectLogSourcesOutput](t, client, "inspect_log_sources", map[string]any{
+	httpClient := connectTestServer(t, mcp.Config{
+		AllowedRoots: []string{tmpDir},
+		AllowHTTP:    true,
+	})
+	httpOut, res := callTool[mcp.InspectLogSourcesOutput](t, httpClient, "inspect_log_sources", map[string]any{
 		"path": "https://example.com/access.log",
 	})
 	if res.IsError {
@@ -661,6 +667,20 @@ func TestParseArgs(t *testing.T) {
 		}
 	})
 
+	t.Run("http flags", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := mcp.ParseArgs([]string{"--allow-http", "--allow-private-hosts"}, nil)
+		if err != nil {
+			t.Fatalf("ParseArgs() error = %v", err)
+		}
+		if !cfg.AllowHTTP || !cfg.AllowPrivateHosts {
+			t.Errorf("AllowHTTP = %v, AllowPrivateHosts = %v, want both true", cfg.AllowHTTP, cfg.AllowPrivateHosts)
+		}
+		if _, err := mcp.ParseArgs([]string{"--allow-private-hosts"}, nil); err == nil {
+			t.Error("ParseArgs(--allow-private-hosts without --allow-http) unexpectedly succeeded")
+		}
+	})
+
 	t.Run("invalid values", func(t *testing.T) {
 		t.Parallel()
 		for _, args := range [][]string{
@@ -674,4 +694,103 @@ func TestParseArgs(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestHTTPSourcePolicy(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(validLine + "\n"))
+	}))
+	t.Cleanup(srv.Close)
+
+	root := t.TempDir()
+	url := srv.URL + "/access.log"
+
+	tests := []struct {
+		name       string
+		cfg        mcp.Config
+		wantOK     bool
+		wantSubstr string
+	}{
+		{
+			name:       "disabled by default",
+			cfg:        mcp.Config{AllowedRoots: []string{root}},
+			wantSubstr: "disabled in MCP mode",
+		},
+		{
+			name:       "public endpoints only blocks loopback",
+			cfg:        mcp.Config{AllowedRoots: []string{root}, AllowHTTP: true},
+			wantSubstr: "not allowed",
+		},
+		{
+			name:   "private hosts allowed explicitly",
+			cfg:    mcp.Config{AllowedRoots: []string{root}, AllowHTTP: true, AllowPrivateHosts: true},
+			wantOK: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			client := connectTestServer(t, tc.cfg)
+			out, res := callTool[mcp.AnalyzeLogsOutput](t, client, "analyze_logs", map[string]any{
+				"path": url,
+			})
+			if tc.wantOK {
+				if res.IsError {
+					t.Fatalf("analyze_logs returned tool error: %s", resultText(res))
+				}
+				if out.TotalRequestsCount != 1 {
+					t.Errorf("TotalRequestsCount = %d, want 1", out.TotalRequestsCount)
+				}
+				return
+			}
+			if !res.IsError {
+				t.Fatal("analyze_logs unexpectedly succeeded")
+			}
+			if text := resultText(res); !strings.Contains(text, tc.wantSubstr) {
+				t.Errorf("error text = %q, want substring %q", text, tc.wantSubstr)
+			}
+		})
+	}
+}
+
+func TestInspectHTTPSourceDeniedByDefault(t *testing.T) {
+	t.Parallel()
+
+	client := connectTestServer(t, mcp.Config{AllowedRoots: []string{t.TempDir()}})
+	_, res := callTool[mcp.InspectLogSourcesOutput](t, client, "inspect_log_sources", map[string]any{
+		"path": "https://example.com/access.log",
+	})
+	if !res.IsError {
+		t.Fatal("inspect_log_sources unexpectedly succeeded for HTTP by default")
+	}
+	if text := resultText(res); !strings.Contains(text, "disabled in MCP mode") {
+		t.Errorf("error text = %q, want disabled in MCP mode", text)
+	}
+}
+
+func TestHTTPGuardBlocksRedirectToMetadata(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	client := connectTestServer(t, mcp.Config{
+		AllowedRoots:      []string{t.TempDir()},
+		AllowHTTP:         true,
+		AllowPrivateHosts: true,
+	})
+	_, res := callTool[mcp.AnalyzeLogsOutput](t, client, "analyze_logs", map[string]any{
+		"path": srv.URL + "/access.log",
+	})
+	if !res.IsError {
+		t.Fatal("redirect to metadata endpoint unexpectedly succeeded")
+	}
+	if text := resultText(res); !strings.Contains(text, "not allowed") {
+		t.Errorf("error text = %q, want not allowed", text)
+	}
 }

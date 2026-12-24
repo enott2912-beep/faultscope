@@ -1,16 +1,17 @@
 package filter
 
 import (
-	"errors"
 	"fmt"
 	"time"
+
+	"github.com/enott2912-beep/faultscope/internal/exitcode"
 )
 
 const DateLayout = "2006-01-02"
 
 var (
-	ErrInvalidDate      = errors.New("invalid date format: expected YYYY-MM-DD")
-	ErrInvalidDateRange = errors.New("invalid date range: 'from' must not be after 'to'")
+	ErrInvalidDate      = exitcode.Usage("invalid date format: expected YYYY-MM-DD")
+	ErrInvalidDateRange = exitcode.Usage("invalid date range: 'from' must not be after 'to'")
 )
 
 type DateFilter struct {

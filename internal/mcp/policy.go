@@ -3,6 +3,7 @@ package mcp
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,10 +15,12 @@ import (
 var ErrPathNotAllowed = errors.New("path is outside allowed roots")
 
 type pathPolicy struct {
-	roots []string
+	roots      []string
+	allowHTTP  bool
+	httpClient *http.Client
 }
 
-func newPathPolicy(rawRoots []string) (*pathPolicy, error) {
+func newPathPolicy(rawRoots []string, allowHTTP, allowPrivateHosts bool) (*pathPolicy, error) {
 	if len(rawRoots) == 0 {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -55,62 +58,74 @@ func newPathPolicy(rawRoots []string) (*pathPolicy, error) {
 		}
 	}
 
-	return &pathPolicy{roots: roots}, nil
+	policy := &pathPolicy{roots: roots, allowHTTP: allowHTTP}
+	if allowHTTP {
+		policy.httpClient = newGuardedHTTPClient(allowPrivateHosts)
+	}
+	return policy, nil
 }
 
-func (p *pathPolicy) validateSpec(raw string) error {
+func (p *pathPolicy) Resolve(raw string) ([]source.Source, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return errors.New("path is required")
+		return nil, errors.New("path is required")
 	}
 
-	if scheme, ok := extractURIScheme(raw); ok {
+	if scheme, ok := source.ExtractURIScheme(raw); ok {
 		switch scheme {
 		case "http", "https":
-			return nil
+			if !p.allowHTTP {
+				return nil, ErrHTTPNotAllowed
+			}
+			sources, err := source.Resolve(raw, source.WithHTTPClient(p.httpClient))
+			if err != nil {
+				return nil, fmt.Errorf("failed to resolve log source: %w", err)
+			}
+			return sources, nil
 		default:
-			return fmt.Errorf("unsupported source scheme: expected http or https, got %q", scheme)
+			return nil, fmt.Errorf("unsupported source scheme: expected http or https, got %q", scheme)
 		}
 	}
 
 	base := raw
-	if hasGlobMeta(raw) {
-		base = globBaseDir(raw)
+	if source.HasGlobMeta(raw) {
+		base = source.GlobBaseDir(raw)
 	}
 
 	absBase, err := filepath.Abs(base)
 	if err != nil {
-		return fmt.Errorf("resolve source path %q: %w", raw, err)
+		return nil, fmt.Errorf("resolve source path %q: %w", raw, err)
 	}
 	realBase, err := resolvePathAllowMissing(absBase)
 	if err != nil {
-		return fmt.Errorf("resolve source path %q: %w", raw, err)
+		return nil, fmt.Errorf("resolve source path %q: %w", raw, err)
 	}
 	if !p.contains(realBase) {
-		return fmt.Errorf("%w: %q", ErrPathNotAllowed, raw)
+		return nil, fmt.Errorf("%w: %q", ErrPathNotAllowed, raw)
 	}
-	return nil
-}
 
-func (p *pathPolicy) checkResolved(sources []source.Source) error {
-	for _, src := range sources {
+	resolved, err := source.Resolve(raw)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve log source: %w", err)
+	}
+
+	sources := make([]source.Source, 0, len(resolved))
+	for _, src := range resolved {
 		name := src.Name()
-		if scheme, ok := extractURIScheme(name); ok && (scheme == "http" || scheme == "https") {
-			continue
-		}
 		abs, err := filepath.Abs(name)
 		if err != nil {
-			return fmt.Errorf("resolve source path %q: %w", name, err)
+			return nil, fmt.Errorf("resolve source path %q: %w", name, err)
 		}
 		real, err := filepath.EvalSymlinks(abs)
 		if err != nil {
-			return fmt.Errorf("resolve source path %q: %w", name, err)
+			return nil, fmt.Errorf("resolve source path %q: %w", name, err)
 		}
 		if !p.contains(real) {
-			return fmt.Errorf("%w: %q", ErrPathNotAllowed, name)
+			return nil, fmt.Errorf("%w: %q", ErrPathNotAllowed, name)
 		}
+		sources = append(sources, source.NewResolvedFileSource(name, real))
 	}
-	return nil
+	return sources, nil
 }
 
 func (p *pathPolicy) contains(real string) bool {
@@ -148,54 +163,4 @@ func resolvePathAllowMissing(abs string) (string, error) {
 		suffix = append(suffix, filepath.Base(current))
 		current = parent
 	}
-}
-
-func globBaseDir(pattern string) string {
-	vol := filepath.VolumeName(pattern)
-	rest := strings.TrimPrefix(pattern, vol)
-	slash := filepath.ToSlash(rest)
-	isAbs := strings.HasPrefix(slash, "/")
-	parts := strings.Split(strings.TrimPrefix(slash, "/"), "/")
-
-	idx := len(parts)
-	for i, part := range parts {
-		if hasGlobMeta(part) {
-			idx = i
-			break
-		}
-	}
-
-	joined := filepath.FromSlash(strings.Join(parts[:idx], "/"))
-	if isAbs {
-		return vol + string(filepath.Separator) + joined
-	}
-	if joined == "" {
-		return "."
-	}
-	return filepath.Join(vol, joined)
-}
-
-func hasGlobMeta(p string) bool {
-	return strings.ContainsAny(p, "*?[")
-}
-
-func extractURIScheme(raw string) (string, bool) {
-	idx := strings.Index(raw, "://")
-	if idx <= 0 {
-		return "", false
-	}
-	candidate := raw[:idx]
-	for i := 0; i < len(candidate); i++ {
-		ch := candidate[i]
-		isAlpha := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-		isDigit := ch >= '0' && ch <= '9'
-		isExtra := ch == '+' || ch == '-' || ch == '.'
-		if i == 0 && !isAlpha {
-			return "", false
-		}
-		if !isAlpha && !isDigit && !isExtra {
-			return "", false
-		}
-	}
-	return strings.ToLower(candidate), true
 }

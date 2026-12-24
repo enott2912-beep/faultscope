@@ -6,10 +6,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/url"
-	"os"
 
 	"github.com/enott2912-beep/faultscope/internal/config"
+	"github.com/enott2912-beep/faultscope/internal/exitcode"
 	"github.com/enott2912-beep/faultscope/internal/filter"
 	"github.com/enott2912-beep/faultscope/internal/parser"
 	"github.com/enott2912-beep/faultscope/internal/report"
@@ -173,10 +172,6 @@ func AnalyzeWithOptions(
 	warningOut io.Writer,
 	opts AnalyzeOptions,
 ) (AnalysisResult, error) {
-	if warningOut == nil {
-		warningOut = io.Discard
-	}
-
 	dateFilter, err := filter.NewDateRange(cfg.From, cfg.To)
 	if err != nil {
 		return AnalysisResult{}, fmt.Errorf("invalid date filter: %w", err)
@@ -185,6 +180,33 @@ func AnalyzeWithOptions(
 	sources, err := source.Resolve(cfg.Path)
 	if err != nil {
 		return AnalysisResult{}, fmt.Errorf("failed to resolve log source: %w", err)
+	}
+	return analyzeSources(ctx, sources, dateFilter, warningOut, opts)
+}
+
+func AnalyzeSources(
+	ctx context.Context,
+	sources []source.Source,
+	cfg config.Config,
+	warningOut io.Writer,
+	opts AnalyzeOptions,
+) (AnalysisResult, error) {
+	dateFilter, err := filter.NewDateRange(cfg.From, cfg.To)
+	if err != nil {
+		return AnalysisResult{}, fmt.Errorf("invalid date filter: %w", err)
+	}
+	return analyzeSources(ctx, sources, dateFilter, warningOut, opts)
+}
+
+func analyzeSources(
+	ctx context.Context,
+	sources []source.Source,
+	dateFilter filter.DateFilter,
+	warningOut io.Writer,
+	opts AnalyzeOptions,
+) (AnalysisResult, error) {
+	if warningOut == nil {
+		warningOut = io.Discard
 	}
 
 	agg := stats.NewAggregator()
@@ -209,34 +231,9 @@ func classifyError(err error) int {
 	if errors.Is(err, context.Canceled) {
 		return ExitInternalError
 	}
-
-	expectedErrors := []error{
-		os.ErrNotExist,
-		os.ErrPermission,
-		os.ErrExist,
-		report.ErrOutputExists,
-		filter.ErrInvalidDate,
-		filter.ErrInvalidDateRange,
-		source.ErrEmptySourcePath,
-		source.ErrUnsupportedScheme,
-		source.ErrInvalidURL,
-		source.ErrIsDirectory,
-		source.ErrUnsupportedFileExtension,
-		source.ErrInvalidGlobPattern,
-		source.ErrNoGlobMatches,
-		source.ErrUnexpectedHTTPStatus,
-	}
-	for _, target := range expectedErrors {
-		if errors.Is(err, target) {
-			return ExitUsageError
-		}
-	}
-
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if exitcode.IsUsage(err) {
 		return ExitUsageError
 	}
-
 	return ExitInternalError
 }
 

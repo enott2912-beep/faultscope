@@ -88,6 +88,22 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 	if err := os.WriteFile(outsideLog, []byte(`93.180.71.3 - - [01/Mar/2025:08:05:32 +0000] "GET /health HTTP/1.1" 200 42 "-" "curl/8.4.0"`+"\n"), 0o644); err != nil {
 		t.Fatalf("write outside log: %v", err)
 	}
+	httpDenied, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name: "analyze_logs",
+		Arguments: map[string]any{
+			"path": "http://127.0.0.1:1/access.log",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool(http default) protocol error: %v", err)
+	}
+	if !httpDenied.IsError {
+		t.Fatal("analyze_logs over HTTP unexpectedly succeeded by default in MCP mode")
+	}
+	if text := mcpResultText(httpDenied); !strings.Contains(text, "disabled in MCP mode") {
+		t.Errorf("http denied tool error = %q, want disabled in MCP mode", text)
+	}
+
 	denied, err := session.CallTool(ctx, &sdk.CallToolParams{
 		Name: "analyze_logs",
 		Arguments: map[string]any{

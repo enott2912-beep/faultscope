@@ -52,6 +52,31 @@ func ExpandGlob(pattern string) ([]Source, error) {
 	return sources, nil
 }
 
+func GlobBaseDir(pattern string) string {
+	vol := filepath.VolumeName(pattern)
+	rest := strings.TrimPrefix(pattern, vol)
+	slash := filepath.ToSlash(rest)
+	isAbs := strings.HasPrefix(slash, "/")
+	parts := strings.Split(strings.TrimPrefix(slash, "/"), "/")
+
+	idx := len(parts)
+	for i, part := range parts {
+		if HasGlobMeta(part) {
+			idx = i
+			break
+		}
+	}
+
+	joined := filepath.FromSlash(strings.Join(parts[:idx], "/"))
+	if isAbs {
+		return vol + string(filepath.Separator) + joined
+	}
+	if joined == "" {
+		return "."
+	}
+	return filepath.Join(vol, joined)
+}
+
 func validateGlobSyntax(pattern string) error {
 	slashPattern := filepath.ToSlash(pattern)
 	for _, seg := range strings.Split(slashPattern, "/") {
@@ -82,7 +107,7 @@ func expandRecursiveGlob(pattern string) ([]string, error) {
 
 	splitIdx := len(rawSegments)
 	for i, seg := range rawSegments {
-		if hasGlobMeta(seg) {
+		if HasGlobMeta(seg) {
 			splitIdx = i
 			break
 		}

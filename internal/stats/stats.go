@@ -2,7 +2,6 @@ package stats
 
 import (
 	"cmp"
-	"math"
 	"math/big"
 	"slices"
 
@@ -37,7 +36,7 @@ type ResponseCodeStat struct {
 type Aggregator struct {
 	totalRequests  int
 	totalSize      big.Int
-	sizeScratch    big.Int
+	sizeDelta      big.Int
 	maxSize        int64
 	responseSizes  []int64
 	resourceCounts map[string]int
@@ -65,7 +64,7 @@ func (a *Aggregator) Add(record parser.LogRecord) {
 		a.maxSize = record.ResponseSize
 	}
 	a.totalRequests++
-	a.totalSize.Add(&a.totalSize, a.sizeScratch.SetInt64(record.ResponseSize))
+	a.totalSize.Add(&a.totalSize, a.sizeDelta.SetInt64(record.ResponseSize))
 	a.responseSizes = append(a.responseSizes, record.ResponseSize)
 	a.resourceCounts[record.Resource]++
 	a.statusCounts[record.Status]++
@@ -79,9 +78,8 @@ func (a *Aggregator) Result() Stats {
 		}
 	}
 
-	slices.Sort(a.responseSizes)
-
-	avg, _ := new(big.Rat).SetFrac(&a.totalSize, big.NewInt(int64(a.totalRequests))).Float64()
+	sizes := slices.Clone(a.responseSizes)
+	slices.Sort(sizes)
 
 	resources := make([]ResourceStat, 0, len(a.resourceCounts))
 	for resource, count := range a.resourceCounts {
@@ -114,9 +112,9 @@ func (a *Aggregator) Result() Stats {
 	return Stats{
 		TotalRequests: a.totalRequests,
 		ResponseSize: ResponseSizeStats{
-			Average: roundTwoDecimals(avg),
+			Average: roundedAverage(&a.totalSize, a.totalRequests),
 			Max:     a.maxSize,
-			P95:     percentileNearestRank95(a.responseSizes),
+			P95:     percentileNearestRank95(sizes),
 		},
 		Resources:     resources,
 		ResponseCodes: responseCodes,
@@ -131,6 +129,18 @@ func percentileNearestRank95(sorted []int64) float64 {
 	return float64(sorted[rank-1])
 }
 
-func roundTwoDecimals(v float64) float64 {
-	return math.Round(v*100) / 100
+func roundedAverage(total *big.Int, count int) float64 {
+	if count <= 0 || total.Sign() == 0 {
+		return 0
+	}
+
+	n := big.NewInt(int64(count))
+
+	scaled := new(big.Int).Mul(total, big.NewInt(200))
+	scaled.Add(scaled, n)
+	denominator := new(big.Int).Lsh(n, 1)
+	cents := new(big.Int).Quo(scaled, denominator)
+
+	value, _ := new(big.Float).SetInt(cents).Float64()
+	return value / 100
 }

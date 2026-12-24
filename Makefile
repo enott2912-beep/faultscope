@@ -1,7 +1,7 @@
 GO ?= go
 BINARY ?= bin/faultscope
 
-.PHONY: build fmt fmt-check vet lint test test-race check clean
+.PHONY: build fmt fmt-check vet lint test test-race test-cover fuzz bench check clean
 
 build:
 	$(GO) build -o $(BINARY) ./cmd/faultscope
@@ -28,6 +28,16 @@ test:
 
 test-race:
 	$(GO) test -race ./...
+
+test-cover:
+	$(GO) test -coverprofile=coverage.out ./...
+	$(GO) tool cover -func=coverage.out | tail -1
+
+fuzz:
+	$(GO) test -fuzz=FuzzParseLine -fuzztime=30s ./internal/parser
+
+bench:
+	$(GO) test -run=^$$ -bench=. -benchmem ./internal/parser ./internal/stats ./internal/app
 
 check: fmt-check vet lint test-race
 

@@ -2,7 +2,6 @@ package source
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,17 +9,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/enott2912-beep/faultscope/internal/exitcode"
 )
 
 var (
-	ErrEmptySourcePath          = errors.New("source path is empty")
-	ErrUnsupportedScheme        = errors.New("unsupported URL scheme: expected http or https")
-	ErrInvalidURL               = errors.New("invalid HTTP source URL")
-	ErrIsDirectory              = errors.New("source path is a directory, not a file")
-	ErrUnsupportedFileExtension = errors.New("unsupported file extension: expected .log or .txt")
-	ErrInvalidGlobPattern       = errors.New("invalid glob pattern")
-	ErrNoGlobMatches            = errors.New("no files matched glob pattern")
-	ErrUnexpectedHTTPStatus     = errors.New("unexpected HTTP response status")
+	ErrEmptySourcePath          = exitcode.Usage("source path is empty")
+	ErrUnsupportedScheme        = exitcode.Usage("unsupported URL scheme: expected http or https")
+	ErrInvalidURL               = exitcode.Usage("invalid HTTP source URL")
+	ErrIsDirectory              = exitcode.Usage("source path is a directory, not a file")
+	ErrUnsupportedFileExtension = exitcode.Usage("unsupported file extension: expected .log or .txt")
+	ErrInvalidGlobPattern       = exitcode.Usage("invalid glob pattern")
+	ErrNoGlobMatches            = exitcode.Usage("no files matched glob pattern")
+	ErrUnexpectedHTTPStatus     = exitcode.Usage("unexpected HTTP response status")
 )
 
 type Source interface {
@@ -52,7 +53,7 @@ func Resolve(rawPath string, opts ...Option) ([]Source, error) {
 		}
 	}
 
-	if scheme, hasScheme := extractURIScheme(rawPath); hasScheme {
+	if scheme, hasScheme := ExtractURIScheme(rawPath); hasScheme {
 		switch scheme {
 		case "http", "https":
 			parsed, err := url.ParseRequestURI(rawPath)
@@ -69,14 +70,24 @@ func Resolve(rawPath string, opts ...Option) ([]Source, error) {
 		return []Source{NewFileSource(rawPath)}, nil
 	}
 
-	if hasGlobMeta(rawPath) {
+	if HasGlobMeta(rawPath) {
 		return ExpandGlob(rawPath)
 	}
 
 	return []Source{NewFileSource(rawPath)}, nil
 }
 
-func extractURIScheme(raw string) (string, bool) {
+func Kind(raw string) string {
+	if scheme, ok := ExtractURIScheme(raw); ok && (scheme == "http" || scheme == "https") {
+		return "http"
+	}
+	if HasGlobMeta(raw) {
+		return "glob"
+	}
+	return "file"
+}
+
+func ExtractURIScheme(raw string) (string, bool) {
 	idx := strings.Index(raw, "://")
 	if idx <= 0 {
 		return "", false
@@ -97,7 +108,7 @@ func extractURIScheme(raw string) (string, bool) {
 	return strings.ToLower(candidate), true
 }
 
-func hasGlobMeta(p string) bool {
+func HasGlobMeta(p string) bool {
 	return strings.ContainsAny(p, "*?[")
 }
 

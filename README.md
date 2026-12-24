@@ -13,6 +13,7 @@ A Go-based NGINX access log analysis and incident investigation toolkit with str
   <a href="https://github.com/charmbracelet/lipgloss"><img src="https://img.shields.io/badge/Lip%20Gloss-v2-A855F7?style=for-the-badge" alt="Lip Gloss v2" /></a>
 </p>
 <p>
+  <a href="https://github.com/enott2912-beep/faultscope/actions/workflows/ci.yml"><img src="https://github.com/enott2912-beep/faultscope/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
   <a href=".golangci.yml"><img src="https://img.shields.io/badge/golangci--lint-v2-4B32C3?style=for-the-badge&logo=go&logoColor=white" alt="golangci-lint v2" /></a>
   <a href="#testing--quality-checks"><img src="https://img.shields.io/badge/Tests-Race--Enabled-10B981?style=for-the-badge&logo=checkmarx&logoColor=white" alt="Race-enabled tests" /></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/Core-Stdlib--Only-38BDF8?style=for-the-badge" alt="Core stdlib only" /></a>
@@ -41,11 +42,11 @@ A Go-based NGINX access log analysis and incident investigation toolkit with str
 - [x] **Multiple input sources** — local `.log`/`.txt` files, standard and recursive (`**`) glob patterns, and HTTP(S) URLs with request context and timeouts.
 - [x] **Resilient malformed-record handling** — skips invalid lines, emits structured warnings (to `stderr` in CLI mode or a bounded collector in TUI mode), and keeps analyzing.
 - [x] **Inclusive UTC date filtering** — supports `--from`, `--to`, both, or neither with `[from 00:00:00Z, to+1 00:00:00Z)` semantics.
-- [x] **Deterministic statistics engine** — total requests, sorted HTTP status distribution, top 10 resources with lexicographical tie-breaking, exact `big.Int`/`big.Rat` mean, max, and nearest-rank `p95`.
+- [x] **Deterministic statistics engine** — total requests, sorted HTTP status distribution, top 10 resources with lexicographical tie-breaking, overflow-safe `big.Int` mean rounded half-up to two decimals, max, and nearest-rank `p95`.
 - [x] **Safe report generation** — JSON (`.json`) and Markdown (`.md`) reports written with `O_CREATE | O_EXCL | O_WRONLY` so existing files are never overwritten.
 - [x] **Interactive TUI dashboard** — Bubble Tea v2 + Lip Gloss v2 terminal UI with 5 navigable sections, color-coded status bars, scrollable tables, and responsive layouts.
-- [x] **Comprehensive test suite** — unit, integration, streaming, race-enabled, and real-binary end-to-end tests.
-- [x] **MCP server integration** — stdio Model Context Protocol server exposing log analysis tools to AI agents with path sandboxing and source-size limits.
+- [x] **Comprehensive test suite** — unit, integration, streaming, race-enabled, fuzz, benchmark, and real-binary end-to-end tests, plus a GitHub Actions CI workflow.
+- [x] **MCP server integration** — stdio Model Context Protocol server exposing log analysis tools to AI agents with path sandboxing, source-size limits, canonical single-open file handling, and deny-by-default HTTP(S) access guarded against SSRF.
 
 ---
 
@@ -103,7 +104,7 @@ flowchart LR
     RDR --> PRS["NGINX Combined Parser"]
     PRS -- "malformed line" --> WRN["stderr / warningCollector"]
     PRS -- "LogRecord" --> FLT["UTC Date Filter (inclusive)"]
-    FLT -- "matched" --> STS["Stats Aggregator (big.Rat + nearest-rank p95)"]
+    FLT -- "matched" --> STS["Stats Aggregator (big.Int mean + nearest-rank p95)"]
     STS --> MODE{"--tui?"}
     MODE -- "No" --> RPT["Render JSON / Markdown"]
     RPT --> OUT["Safe Write (O_CREATE | O_EXCL | O_WRONLY)"]
@@ -236,10 +237,14 @@ go install github.com/enott2912-beep/faultscope/cmd/faultscope@latest
 FaultScope ships a Model Context Protocol server over stdio:
 
 ```sh
-./bin/faultscope mcp --allow-root . [--timeout 60s] [--max-source-bytes 104857600]
+./bin/faultscope mcp --allow-root . [--timeout 60s] [--max-source-bytes 104857600] \
+  [--allow-http] [--allow-private-hosts]
 ```
 
-- Local file and glob sources are restricted to `--allow-root` directories (default: current working directory); symlink escapes are rejected after `EvalSymlinks`.
+- Local file and glob sources are restricted to `--allow-root` directories (default: current working directory); `..` traversal, out-of-root globs, and symlink escapes are rejected.
+- Local sources are resolved and checked **once**; the verified canonical path is then opened with `O_NOFOLLOW` (on Unix) so a path swapped between resolution and read cannot escape the allowed root.
+- **HTTP(S) sources are disabled by default in MCP mode.** `--allow-http` enables them only for public addresses. `--allow-private-hosts` additionally permits loopback/private-network hosts (useful for local tests) and requires `--allow-http`; link-local/metadata addresses (for example `169.254.169.254`) remain blocked in every mode.
+- The guarded HTTP client checks the actual IP being dialed after DNS resolution (defending against DNS rebinding), ignores environment proxies, and limits redirects to 5 hops over `http`/`https`.
 - `--timeout` bounds each tool call, and `--max-source-bytes` caps bytes read per source.
 - All tools are read-only and reuse the same `app.Analyze` pipeline as the CLI and TUI; malformed lines are reported as bounded warnings, not failures.
 
@@ -259,6 +264,10 @@ Example MCP client configuration:
     "faultscope": {
       "command": "/absolute/path/to/faultscope",
       "args": ["mcp", "--allow-root", "/absolute/path/to/logs"]
+    },
+    "faultscope-remote-logs": {
+      "command": "/absolute/path/to/faultscope",
+      "args": ["mcp", "--allow-root", "/absolute/path/to/logs", "--allow-http"]
     }
   }
 }
@@ -449,16 +458,39 @@ Launch with `--tui`. All screenshots below are vector SVG renders captured direc
 
 | Decision | Choice | Rationale |
 |---|---|---|
-| **Streaming I/O** | `io.Reader` + `bufio.Reader.ReadString('\n')` | Avoids `io.ReadAll`, supports arbitrarily long lines and large log files without loading whole files into memory |
+| **Streaming I/O** | `io.Reader` + `bufio.Reader.ReadString('\n')` | Avoids `io.ReadAll` and supports arbitrarily long lines: the parser never holds the whole log in memory, only the current line and aggregated state (see Memory & Performance) |
 | **Date boundaries** | Inclusive UTC range `[from 00:00:00Z, to+1 00:00:00Z)` | Handles timestamps with timezone offsets unambiguously and makes single-day queries (`--from D --to D`) exact |
-| **Mean & P95 accuracy** | `big.Int`/`big.Rat` mean; nearest-rank `(19*N + 19) / 20` | Eliminates integer overflow on huge cumulative byte totals and avoids floating-point rounding drift in percentile indexing |
+| **Mean rounding** | `big.Int` cumulative sum; integer half-up rounding to two decimals via `(total*200 + count) / (2*count)` | Summing sizes never overflows and rounding is exact for the two-decimal output, without a rational-number detour |
+| **P95 accuracy & memory model** | Nearest-rank `p95` on all matched response sizes; sizes are retained in memory (one `int64` per matched record) | Makes `p95` exact; memory cost is O(M) for M matched records (see Memory & Performance) — the parser itself stays streaming |
 | **Determinism** | Explicit sorting + lexicographical resource tie-breaking | Guarantees byte-identical JSON and Markdown output across runs regardless of Go map iteration order |
 | **Safe report writes** | `os.OpenFile(..., O_CREATE\|O_EXCL\|O_WRONLY, 0o644)` | Prevents overwriting existing reports and removes partial files on write/close failure |
 | **TUI decoupling** | `internal/tui` defines its own DTOs and imports zero other `internal/*` packages | Keeps presentation fully independent from parsing, filtering, source resolution, and aggregation |
 | **Alt-screen safety** | Bounded `warningCollector` (max 100 retained samples) in `--tui` mode | Prevents malformed-record warnings from corrupting terminal output while capping memory on noisy logs |
 | **Minimal dependencies** | Third-party deps (`bubbletea/v2`, `lipgloss/v2`) isolated to `internal/tui` | Core CLI pipeline stays 100% Go standard library |
-| **Predictable exit codes** | `0` ok · `1` internal · `2` usage/source error | Script- and CI-friendly contract verified by real-binary E2E tests |
-| **MCP isolation & safety** | `internal/mcp` adapter + MCP Go SDK; stdio only; read-only tools | Keeps AI integration out of core packages; enforces allowed roots, source-size caps, and per-call timeouts |
+| **Predictable exit codes** | `0` ok · `1` internal · `2` usage/source error | Script- and CI-friendly contract verified by real-binary E2E tests; errors carry a usage classification (`internal/exitcode`) instead of a central sentinel list |
+| **MCP isolation & safety** | `internal/mcp` adapter + MCP Go SDK; stdio only; read-only tools | Keeps AI integration out of core packages; enforces allowed roots, canonical single-open file access, deny-by-default guarded HTTP(S), source-size caps, and per-call timeouts |
+| **No check-then-open race** | `app.AnalyzeSources` consumes already resolved sources; MCP policy returns canonical sources opened with `O_NOFOLLOW` | The policy check applies to the exact path that is opened, with no second resolution in the analyzer |
+
+---
+
+## Memory & Performance
+
+The parser is streaming, but exact statistics are not constant-memory:
+
+- **Parser / filtering:** O(1) state plus the current line — `bufio.Reader.ReadString('\n')` never calls `io.ReadAll`.
+- **Statistics:** `stats.Aggregator` keeps one `int64` per matched record for the exact nearest-rank `p95` (about 8 bytes per matched request plus slice capacity), and maps keyed by unique resource and status code. Memory grows linearly with the number of matched records; the result step clones and sorts those sizes (O(M log M) time, a temporary O(M) buffer).
+- **Warnings:** bounded to 100 retained samples (`WarningCollector`); only counters grow.
+- **Source size caps:** `--max-source-bytes` exists only in MCP mode. The CLI processes inputs of any size and therefore memory scales with the matched record count.
+
+Reference numbers on an Apple silicon laptop (`make bench`, Go 1.27.5):
+
+| Benchmark | Result |
+|---|---|
+| `BenchmarkParseLine` | ~1.5 µs/op, 304 B, 3 allocs |
+| `BenchmarkParseContext` (10k lines) | ~62 MB/s |
+| `BenchmarkAggregatorAdd` (batch of 1k) | ~39 ns/record |
+| `BenchmarkAggregatorResult` (10k records) | ~0.22 ms/op, 83 KB, 9 allocs |
+| `BenchmarkAnalyzeStream` (20k lines) | ~60 MB/s end-to-end |
 
 ---
 
@@ -478,9 +510,14 @@ make check
 | `make lint` | `go tool golangci-lint run` | Linting configured in `.golangci.yml` |
 | `make test` | `go test ./...` | Run unit, integration, and E2E tests |
 | `make test-race` | `go test -race ./...` | Run all tests with race detector |
+| `make test-cover` | `go test -coverprofile=coverage.out ./...` | Per-package coverage and total |
+| `make fuzz` | `go test -fuzz=FuzzParseLine -fuzztime=30s ./internal/parser` | Fuzz the line parser for panics and invariant violations |
+| `make bench` | `go test -run=^$ -bench=. -benchmem ./internal/parser ./internal/stats ./internal/app` | Parser, aggregator, and end-to-end stream benchmarks |
 | `make check` | `fmt-check vet lint test-race` | Full quality gate |
 
-End-to-end tests in [`e2e/cli_test.go`](e2e/cli_test.go) compile and execute the real binary via `os/exec` to verify exit codes, warning streams, HTTP 404/interrupt handling, report validity, non-overwrite protection, and `--tui` validation rules. [`e2e/mcp_test.go`](e2e/mcp_test.go) starts the real `faultscope mcp` stdio server and exercises MCP tool calls, path restrictions, and help/usage errors through the official SDK client.
+GitHub Actions runs `.github/workflows/ci.yml` on every push and pull request: formatting, `go vet`, `golangci-lint`, race-enabled tests, coverage summary, build, and a short `FuzzParseLine` smoke run.
+
+End-to-end tests in [`e2e/cli_test.go`](e2e/cli_test.go) compile and execute the real binary via `os/exec` to verify exit codes, warning streams, HTTP 404/interrupt handling, report validity, non-overwrite protection, and `--tui` validation rules. [`e2e/mcp_test.go`](e2e/mcp_test.go) starts the real `faultscope mcp` stdio server and exercises MCP tool calls, path and HTTP restrictions, and help/usage errors through the official SDK client. `FuzzParseLine` checks that arbitrary input never panics, malformed lines only return `ErrMalformedRecord`, and any accepted line round-trips through the Combined Log Format.
 
 ---
 
@@ -492,23 +529,27 @@ faultscope/
 │   └── faultscope/
 │       └── main.go              # Signal handling & CLI entrypoint
 ├── internal/
-│   ├── app/                     # Orchestration, exit codes, warningCollector
+│   ├── app/                     # Orchestration, exit codes, warningCollector, benchmarks
 │   ├── config/                  # Flag parsing & configuration validation
-│   ├── source/                  # Local file, glob (**), and HTTP(S) readers
-│   ├── parser/                  # Streaming NGINX Combined Log Format parser
+│   ├── exitcode/                # Usage-error classification (exit code 2)
+│   ├── source/                  # Local file, glob (**), and HTTP(S) readers; no-follow opens
+│   ├── parser/                  # Streaming NGINX Combined Log Format parser, fuzz & benchmarks
 │   ├── filter/                  # Inclusive UTC date-range filter
-│   ├── stats/                   # Deterministic stats, big.Rat mean, nearest-rank p95
+│   ├── stats/                   # Deterministic stats, big.Int mean, nearest-rank p95, benchmarks
 │   ├── report/                  # JSON/Markdown renderers & atomic O_EXCL writer
 │   ├── tui/                     # Decoupled Bubble Tea v2 + Lip Gloss v2 dashboard
-│   └── mcp/                     # stdio MCP server, tool handlers, path policy
+│   └── mcp/                     # stdio MCP server, tool handlers, path policy, HTTP guard
 ├── e2e/
-│   └── cli_test.go              # Real-binary end-to-end tests
+│   ├── cli_test.go              # Real-binary end-to-end tests
+│   └── mcp_test.go              # Real-binary MCP stdio end-to-end tests
+├── .github/
+│   └── workflows/ci.yml         # Format, vet, lint, race tests, coverage, build, fuzz
 ├── docs/
 │   └── images/                  # Real SVG terminal previews for the TUI dashboard
 ├── testdata/
 │   └── sample.log               # Sample NGINX access log fixture
 ├── .golangci.yml                # golangci-lint v2 configuration
-├── Makefile                     # Build, lint, and test targets
+├── Makefile                     # Build, lint, test, fuzz, and benchmark targets
 ├── PLAN.md                      # 7-day development roadmap & architecture notes
 └── README.md
 ```
@@ -518,7 +559,10 @@ faultscope/
 ## MCP Security Notes
 
 - Local sources (files and globs) must resolve inside an allowed root; `..` traversal, out-of-root globs, and symlinks pointing outside roots are rejected with tool errors.
-- HTTP(S) sources are supported with the same timeout and byte limits as local sources.
+- Resolution happens once per tool call: the policy returns canonical sources opened with `O_NOFOLLOW` on Unix, and `app.AnalyzeSources` does not resolve them again, closing the check-then-open (TOCTOU) gap.
+- HTTP(S) sources are **denied by default** in MCP mode. `--allow-http` permits only public addresses; `--allow-private-hosts` (requires `--allow-http`) additionally permits loopback/private hosts. Link-local/metadata ranges such as `169.254.169.254`, CGNAT, multicast, and reserved ranges are always rejected.
+- The guarded HTTP client validates the actual dialed IP after DNS resolution (blocking DNS rebinding), disables environment proxies, and limits redirects to 5 hops over `http`/`https`; a redirect to a metadata/private address is rejected at dial time.
+- Timeouts and per-source byte limits still apply to every call.
 - The server never writes reports or modifies files; use the CLI for `O_CREATE | O_EXCL` report files.
 - Protocol traffic uses `stdout`; diagnostics go to `stderr`, so MCP clients can parse the stream safely.
 

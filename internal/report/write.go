@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"github.com/enott2912-beep/faultscope/internal/exitcode"
 )
 
-var ErrOutputExists = errors.New("output file already exists")
+var ErrOutputExists = exitcode.Usage("output file already exists")
 
 func WriteFile(path string, data []byte) (err error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)

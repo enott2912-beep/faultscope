@@ -2,10 +2,13 @@ package source
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/enott2912-beep/faultscope/internal/exitcode"
 )
 
 const DefaultHTTPTimeout = 30 * time.Second
@@ -37,7 +40,11 @@ func (s *HTTPSource) Open(ctx context.Context) (io.ReadCloser, error) {
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch HTTP source %q: %w", s.rawURL, err)
+		wrapped := fmt.Errorf("fetch HTTP source %q: %w", s.rawURL, err)
+		if errors.Is(err, context.Canceled) {
+			return nil, wrapped
+		}
+		return nil, exitcode.WrapUsage(wrapped)
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {

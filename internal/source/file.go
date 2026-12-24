@@ -2,17 +2,25 @@ package source
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/enott2912-beep/faultscope/internal/exitcode"
 )
 
 type FileSource struct {
-	path string
+	path     string
+	openPath string
 }
 
 func NewFileSource(path string) *FileSource {
 	return &FileSource{path: path}
+}
+
+func NewResolvedFileSource(name, canonicalPath string) *FileSource {
+	return &FileSource{path: name, openPath: canonicalPath}
 }
 
 func (s *FileSource) Name() string {
@@ -24,9 +32,20 @@ func (s *FileSource) Open(ctx context.Context) (io.ReadCloser, error) {
 		return nil, err
 	}
 
-	f, err := os.Open(s.path)
+	target := s.path
+	open := os.Open
+	if s.openPath != "" {
+		target = s.openPath
+		open = openNoFollow
+	}
+
+	f, err := open(target)
 	if err != nil {
-		return nil, fmt.Errorf("open file %q: %w", s.path, err)
+		wrapped := fmt.Errorf("open file %q: %w", s.path, err)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+			return nil, exitcode.WrapUsage(wrapped)
+		}
+		return nil, wrapped
 	}
 
 	info, err := f.Stat()
