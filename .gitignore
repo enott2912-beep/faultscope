@@ -3,7 +3,6 @@
 /coverage.out
 /coverage.html
 *.test
-/testdata
 PLAN.md
 
 .idea/
